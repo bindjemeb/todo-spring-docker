@@ -5,6 +5,7 @@ import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
+import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
 import io.swagger.v3.oas.annotations.Operation;
@@ -53,13 +54,16 @@ public class ServiceController {
 
     private final ServiceListingRepository repository;
     private final ServicePhotoRepository photoRepository;
+    private final CategoryRepository categoryRepository;
 
     public ServiceController(
             ServiceListingRepository repository,
-            ServicePhotoRepository photoRepository
+            ServicePhotoRepository photoRepository,
+            CategoryRepository categoryRepository
     ) {
         this.repository = repository;
         this.photoRepository = photoRepository;
+        this.categoryRepository = categoryRepository;
     }
 
     public record CreateServiceRequest(
@@ -156,10 +160,26 @@ public class ServiceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le prix ne peut pas être négatif.");
         }
 
+        String resolvedCategory;
+        if (req.category() == null || req.category().isBlank()) {
+            resolvedCategory = categoryRepository.findAllByOrderByNameAsc()
+                    .stream()
+                    .findFirst()
+                    .map(c -> c.getName())
+                    .orElse("Autre");
+        } else {
+            resolvedCategory = categoryRepository.findByNameIgnoreCase(req.category().trim())
+                    .map(c -> c.getName())
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Catégorie inconnue : " + req.category().trim()
+                    ));
+        }
+
         ServiceListing listing = new ServiceListing();
         listing.setTitle(title);
         listing.setDescription(req.description() != null ? req.description().trim() : "");
-        listing.setCategory(req.category() != null && !req.category().isBlank() ? req.category().trim() : "Autre");
+        listing.setCategory(resolvedCategory);
         listing.setPrice(req.price());
         listing.setLocation(req.location() != null ? req.location().trim() : "");
         listing.setStatus(ServiceStatus.OPEN);

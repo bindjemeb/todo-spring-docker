@@ -1,21 +1,12 @@
 import { useEffect, useState } from 'react';
 
 const SERVICES_API = '/api/services';
+const CATEGORIES_API = '/api/categories';
 const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
 const MAX_PHOTOS = 4;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-
-const CATEGORIES = [
-  'Bricolage',
-  'Informatique',
-  'Cours & Soutien',
-  'Jardinage',
-  'Transport',
-  'Ménage',
-  'Autre',
-];
 
 const STATUS_LABELS = {
   OPEN: 'Disponible',
@@ -67,6 +58,11 @@ export default function App() {
   const [error, setError] = useState('');
   const [actionId, setActionId] = useState(null);
 
+  // Categories state (from PostgreSQL)
+  const [categories, setCategories] = useState([]);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryBusy, setCategoryBusy] = useState(false);
+
   // Admin users state
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminLoading, setAdminLoading] = useState(false);
@@ -75,7 +71,7 @@ export default function App() {
   // Publish form state
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState('');
   const [price, setPrice] = useState('');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
@@ -178,6 +174,21 @@ export default function App() {
     };
   }, [session?.token]);
 
+  async function loadCategories() {
+    try {
+      const res = await fetch(CATEGORIES_API);
+      if (!res.ok) return;
+      const data = await res.json();
+      setCategories(data);
+      setCategory((current) => {
+        if (current && data.some((c) => c.name === current)) return current;
+        return data.length > 0 ? data[0].name : '';
+      });
+    } catch {
+      // ignore initial load error; handled by main alert if API down
+    }
+  }
+
   async function loadServices() {
     try {
       setLoading(true);
@@ -220,6 +231,7 @@ export default function App() {
   useEffect(() => {
     if (route === 'services') {
       loadServices();
+      loadCategories();
     }
   }, [route, session?.token]);
 
@@ -497,6 +509,61 @@ export default function App() {
       setError("Erreur réseau lors de l'action sur le service.");
     } finally {
       setActionId(null);
+    }
+  }
+
+  async function handleAddCategory(e) {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (trimmed.length < 2) return;
+    try {
+      setCategoryBusy(true);
+      setError('');
+      const res = await fetch(CATEGORIES_API, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'ajouter cette catégorie."));
+        return;
+      }
+      const created = await res.json();
+      setCategories((prev) =>
+        [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+      );
+      if (!category) setCategory(created.name);
+      setNewCategoryName('');
+    } catch {
+      setError("Erreur réseau lors de l'ajout de la catégorie.");
+    } finally {
+      setCategoryBusy(false);
+    }
+  }
+
+  async function handleDeleteCategory(catId) {
+    try {
+      setCategoryBusy(true);
+      setError('');
+      const res = await fetch(`${CATEGORIES_API}/${catId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de supprimer cette catégorie.'));
+        return;
+      }
+      setCategories((prev) => {
+        const next = prev.filter((c) => c.id !== catId);
+        if (next.length > 0 && !next.some((c) => c.name === category)) {
+          setCategory(next[0].name);
+        }
+        return next;
+      });
+    } catch {
+      setError('Erreur réseau lors de la suppression de la catégorie.');
+    } finally {
+      setCategoryBusy(false);
     }
   }
 
@@ -921,11 +988,11 @@ export default function App() {
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  disabled={submitting}
+                  disabled={submitting || categories.length === 0}
                 >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
                     </option>
                   ))}
                 </select>
@@ -1143,6 +1210,42 @@ export default function App() {
                 </table>
               </div>
             )}
+            <div className="admin-section">
+              <h2>Paramétrage des catégories (Base de données)</h2>
+              <form className="category-form" onSubmit={handleAddCategory}>
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder="Nouvelle catégorie (ex. Photographie, Coaching...)"
+                  minLength={2}
+                  maxLength={60}
+                  disabled={categoryBusy}
+                />
+                <button
+                  type="submit"
+                  className="primary-btn"
+                  disabled={categoryBusy || newCategoryName.trim().length < 2}
+                >
+                  + Ajouter
+                </button>
+              </form>
+              <div className="category-chips">
+                {categories.map((cat) => (
+                  <span key={cat.id} className="category-chip">
+                    {cat.name}
+                    <button
+                      type="button"
+                      title="Supprimer cette catégorie"
+                      disabled={categoryBusy || categories.length <= 1}
+                      onClick={() => handleDeleteCategory(cat.id)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
           </section>
         ) : (
           <>
@@ -1156,9 +1259,9 @@ export default function App() {
               />
               <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
                 <option value="ALL">Toutes catégories</option>
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+                {categories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
                   </option>
                 ))}
               </select>
