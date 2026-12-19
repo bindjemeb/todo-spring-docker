@@ -25,6 +25,12 @@ public class AppUser {
     @Column(nullable = false, length = 100)
     private String displayName;
 
+    @Column(unique = true, length = 160)
+    private String email;
+
+    @Column(unique = true, length = 30)
+    private String phone;
+
     @JsonIgnore
     @Column(nullable = false)
     private String passwordHash;
@@ -36,9 +42,18 @@ public class AppUser {
     public AppUser() {
     }
 
-    public AppUser(String username, String displayName, String passwordHash, Role role) {
+    public AppUser(
+            String username,
+            String displayName,
+            String email,
+            String phone,
+            String passwordHash,
+            Role role
+    ) {
         this.username = username;
         this.displayName = displayName;
+        this.email = email;
+        this.phone = phone;
         this.passwordHash = passwordHash;
         this.role = role != null ? role : Role.CLIENT;
     }
@@ -61,6 +76,22 @@ public class AppUser {
 
     public void setDisplayName(String displayName) {
         this.displayName = displayName;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getPhone() {
+        return phone;
+    }
+
+    public void setPhone(String phone) {
+        this.phone = phone;
     }
 
     public String getPasswordHash() {

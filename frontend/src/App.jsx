@@ -42,6 +42,8 @@ export default function App() {
 
   // Auth form state
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [registerRole, setRegisterRole] = useState('CLIENT');
@@ -251,6 +253,8 @@ export default function App() {
     const body = isRegister
       ? {
           username: username.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
           displayName: displayName.trim(),
           password,
           role: registerRole,
@@ -280,9 +284,13 @@ export default function App() {
         token: data.token,
         username: data.username,
         displayName: data.displayName || data.username,
+        email: data.email || '',
+        phone: data.phone || '',
         role: data.role || 'CLIENT',
       });
       setUsername('');
+      setEmail('');
+      setPhone('');
       setDisplayName('');
       setPassword('');
       setActiveTab('all');
@@ -867,12 +875,12 @@ export default function App() {
             )}
 
             <label className="field">
-              <span>Nom d&apos;utilisateur</span>
+              <span>{authMode === 'register' ? "Nom d'utilisateur" : "Nom d'utilisateur ou email"}</span>
               <input
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="ex. alice"
+                placeholder={authMode === 'register' ? 'ex. alice' : 'ex. alice ou alice@exemple.fr'}
                 autoComplete="username"
                 required
                 minLength={3}
@@ -881,16 +889,44 @@ export default function App() {
             </label>
 
             {authMode === 'register' && (
-              <label className="field">
-                <span>Nom affiché (optionnel)</span>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="ex. Alice Martin"
-                  disabled={authLoading}
-                />
-              </label>
+              <>
+                <label className="field">
+                  <span>Email (unique) *</span>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="ex. alice@exemple.fr"
+                    autoComplete="email"
+                    required
+                    disabled={authLoading}
+                  />
+                </label>
+
+                <label className="field">
+                  <span>Téléphone (unique) *</span>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                    autoComplete="tel"
+                    required
+                    disabled={authLoading}
+                  />
+                </label>
+
+                <label className="field">
+                  <span>Nom affiché (optionnel)</span>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="ex. Alice Martin"
+                    disabled={authLoading}
+                  />
+                </label>
+              </>
             )}
 
             <label className="field">
@@ -1212,6 +1248,8 @@ export default function App() {
                       <th>ID</th>
                       <th>Utilisateur</th>
                       <th>Nom affiché</th>
+                      <th>Email</th>
+                      <th>Téléphone</th>
                       <th>Rôle</th>
                       <th>Action</th>
                     </tr>
@@ -1228,6 +1266,8 @@ export default function App() {
                             {isSelf && <span className="me-pill">Vous</span>}
                           </td>
                           <td>{u.displayName}</td>
+                          <td>{u.email || '—'}</td>
+                          <td>{u.phone || '—'}</td>
                           <td>
                             <select
                               value={u.role}

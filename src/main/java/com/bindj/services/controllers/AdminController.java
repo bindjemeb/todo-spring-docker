@@ -46,9 +46,9 @@ public class AdminController {
         this.photoRepository = photoRepository;
     }
 
-    public record UserSummary(Long id, String username, String displayName, Role role) {
+    public record UserSummary(Long id, String username, String displayName, String email, String phone, Role role) {
         public static UserSummary from(AppUser u) {
-            return new UserSummary(u.getId(), u.getUsername(), u.getDisplayName(), u.getRole());
+            return new UserSummary(u.getId(), u.getUsername(), u.getDisplayName(), u.getEmail(), u.getPhone(), u.getRole());
         }
     }
 

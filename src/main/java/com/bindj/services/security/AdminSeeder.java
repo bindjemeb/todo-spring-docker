@@ -15,30 +15,54 @@ public class AdminSeeder implements CommandLineRunner {
     private final PasswordEncoder passwordEncoder;
     private final String adminUsername;
     private final String adminPassword;
+    private final String adminEmail;
+    private final String adminPhone;
 
     public AdminSeeder(
             AppUserRepository userRepository,
             PasswordEncoder passwordEncoder,
             @Value("${app.admin.username:admin}") String adminUsername,
-            @Value("${app.admin.password:admin123}") String adminPassword
+            @Value("${app.admin.password:admin123}") String adminPassword,
+            @Value("${app.admin.email:admin@services-hub.local}") String adminEmail,
+            @Value("${app.admin.phone:+33600000000}") String adminPhone
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.adminUsername = adminUsername;
         this.adminPassword = adminPassword;
+        this.adminEmail = adminEmail;
+        this.adminPhone = adminPhone;
     }
 
     @Override
     public void run(String... args) {
         String normalized = adminUsername.trim().toLowerCase();
-        if (!userRepository.existsByUsernameIgnoreCase(normalized)) {
+        String email = adminEmail.trim().toLowerCase();
+        String phone = adminPhone.replaceAll("[\\s.\\-()]", "");
+
+        userRepository.findByUsernameIgnoreCase(normalized).ifPresentOrElse(existing -> {
+            boolean changed = false;
+            if (existing.getEmail() == null && !userRepository.existsByEmailIgnoreCase(email)) {
+                existing.setEmail(email);
+                changed = true;
+            }
+            if (existing.getPhone() == null && !userRepository.existsByPhone(phone)) {
+                existing.setPhone(phone);
+                changed = true;
+            }
+            if (changed) {
+                userRepository.save(existing);
+            }
+        }, () -> {
             AppUser admin = new AppUser(
                     normalized,
                     "Administrateur",
+                    email,
+                    phone,
                     passwordEncoder.encode(adminPassword),
                     Role.ADMIN
             );
             userRepository.save(admin);
-        }
+        });
     }
 }
