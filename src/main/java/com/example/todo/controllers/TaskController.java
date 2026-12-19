@@ -1,5 +1,8 @@
-package com.example.todo;
+package com.example.todo.controllers;
 
+import com.example.todo.AppUser;
+import com.example.todo.Task;
+import com.example.todo.TaskRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;

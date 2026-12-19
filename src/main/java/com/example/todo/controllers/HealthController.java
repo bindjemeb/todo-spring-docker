@@ -1,4 +1,4 @@
-package com.example.todo;
+package com.example.todo.controllers;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

@@ -1,5 +1,8 @@
-package com.example.todo;
+package com.example.todo.controllers;
 
+import com.example.todo.AppUser;
+import com.example.todo.AppUserRepository;
+import com.example.todo.JwtService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
