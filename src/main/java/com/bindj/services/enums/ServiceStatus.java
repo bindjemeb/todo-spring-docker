@@ -1,4 +1,4 @@
-package com.example.todo;
+package com.bindj.services.enums;
 
 public enum ServiceStatus {
     OPEN,

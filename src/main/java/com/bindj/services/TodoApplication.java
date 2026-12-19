@@ -1,4 +1,4 @@
-package com.example.todo;
+package com.bindj.services;
 
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;

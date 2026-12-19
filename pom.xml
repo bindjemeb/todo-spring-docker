@@ -11,7 +11,7 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.example</groupId>
+    <groupId>com.bindj</groupId>
     <artifactId>todo-spring-docker</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <name>todo-spring-docker</name>

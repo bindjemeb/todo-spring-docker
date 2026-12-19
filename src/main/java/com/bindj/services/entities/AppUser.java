@@ -1,8 +1,11 @@
-package com.example.todo;
+package com.bindj.services.entities;
 
+import com.bindj.services.enums.Role;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -26,13 +29,18 @@ public class AppUser {
     @Column(nullable = false)
     private String passwordHash;
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private Role role = Role.CLIENT;
+
     public AppUser() {
     }
 
-    public AppUser(String username, String displayName, String passwordHash) {
+    public AppUser(String username, String displayName, String passwordHash, Role role) {
         this.username = username;
         this.displayName = displayName;
         this.passwordHash = passwordHash;
+        this.role = role != null ? role : Role.CLIENT;
     }
 
     public Long getId() {
@@ -61,5 +69,13 @@ public class AppUser {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public Role getRole() {
+        return role != null ? role : Role.CLIENT;
+    }
+
+    public void setRole(Role role) {
+        this.role = role != null ? role : Role.CLIENT;
     }
 }

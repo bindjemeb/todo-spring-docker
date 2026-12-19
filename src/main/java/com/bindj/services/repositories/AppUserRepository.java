@@ -1,5 +1,6 @@
-package com.example.todo;
+package com.bindj.services.repositories;
 
+import com.bindj.services.entities.AppUser;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;

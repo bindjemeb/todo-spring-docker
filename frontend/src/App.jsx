@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 const SERVICES_API = '/api/services';
 const AUTH_API = '/api/auth';
+const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
 
 const CATEGORIES = [
@@ -18,6 +19,12 @@ const STATUS_LABELS = {
   OPEN: 'Disponible',
   RESERVED: 'Réservé',
   COMPLETED: 'Terminé',
+};
+
+const ROLE_LABELS = {
+  ADMIN: 'Administrateur',
+  PUBLISHER: "Déposeur d'annonce",
+  CLIENT: 'Client',
 };
 
 function loadStoredSession() {
@@ -44,18 +51,24 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [registerRole, setRegisterRole] = useState('CLIENT');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
   // Services state
   const [services, setServices] = useState([]);
-  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'announcements' | 'bookings'
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'announcements' | 'bookings' | 'admin'
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [actionId, setActionId] = useState(null);
+
+  // Admin users state
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminBusyId, setAdminBusyId] = useState(null);
 
   // Publish form state
   const [showForm, setShowForm] = useState(false);
@@ -65,6 +78,11 @@ export default function App() {
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const userRole = session?.role || null;
+  const isAdmin = userRole === 'ADMIN';
+  const canPublish = userRole === 'PUBLISHER' || isAdmin;
+  const canBook = userRole === 'CLIENT' || isAdmin;
 
   function navigate(nextRoute) {
     const pathMap = {
@@ -102,6 +120,7 @@ export default function App() {
     saveSession(null);
     setActiveTab('all');
     setShowForm(false);
+    setAdminUsers([]);
     setError('');
     navigate('home');
   }
@@ -122,6 +141,36 @@ export default function App() {
     return fallback;
   }
 
+  // Synchronise le rôle et le profil courant au chargement
+  useEffect(() => {
+    if (!session?.token) return;
+    let cancelled = false;
+    fetch(`${AUTH_API}/me`, { headers: { Authorization: `Bearer ${session.token}` } })
+      .then((res) => {
+        if (res.status === 401) {
+          if (!cancelled) saveSession(null);
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((profile) => {
+        if (!cancelled && profile) {
+          if (profile.role !== session.role || profile.displayName !== session.displayName) {
+            saveSession({
+              token: session.token,
+              username: profile.username,
+              displayName: profile.displayName || profile.username,
+              role: profile.role,
+            });
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.token]);
+
   async function loadServices() {
     try {
       setLoading(true);
@@ -137,11 +186,41 @@ export default function App() {
     }
   }
 
+  async function loadAdminUsers() {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminLoading(true);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users`, { headers: authHeaders() });
+      if (res.status === 401) {
+        saveSession(null);
+        navigate('login');
+        return;
+      }
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de charger les utilisateurs.'));
+        return;
+      }
+      const data = await res.json();
+      setAdminUsers(data);
+    } catch {
+      setError("Impossible de contacter l'API d'administration.");
+    } finally {
+      setAdminLoading(false);
+    }
+  }
+
   useEffect(() => {
     if (route === 'services') {
       loadServices();
     }
   }, [route, session?.token]);
+
+  useEffect(() => {
+    if (route === 'services' && activeTab === 'admin' && isAdmin) {
+      loadAdminUsers();
+    }
+  }, [route, activeTab, isAdmin]);
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
@@ -151,7 +230,12 @@ export default function App() {
     const isRegister = route === 'register';
     const endpoint = isRegister ? `${AUTH_API}/register` : `${AUTH_API}/login`;
     const body = isRegister
-      ? { username: username.trim(), displayName: displayName.trim(), password }
+      ? {
+          username: username.trim(),
+          displayName: displayName.trim(),
+          password,
+          role: registerRole,
+        }
       : { username: username.trim(), password };
 
     try {
@@ -177,10 +261,12 @@ export default function App() {
         token: data.token,
         username: data.username,
         displayName: data.displayName || data.username,
+        role: data.role || 'CLIENT',
       });
       setUsername('');
       setDisplayName('');
       setPassword('');
+      setActiveTab('all');
       navigate('services');
     } catch {
       setAuthError("Impossible de contacter l'API d'authentification.");
@@ -274,6 +360,49 @@ export default function App() {
     }
   }
 
+  async function handleAdminChangeRole(userId, nextRole) {
+    try {
+      setAdminBusyId(userId);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users/${userId}/role`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ role: nextRole }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de modifier le rôle.'));
+        return;
+      }
+      const updated = await res.json();
+      setAdminUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+    } catch {
+      setError('Erreur réseau lors de la modification du rôle.');
+    } finally {
+      setAdminBusyId(null);
+    }
+  }
+
+  async function handleAdminDeleteUser(userId) {
+    try {
+      setAdminBusyId(userId);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users/${userId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de supprimer l'utilisateur."));
+        return;
+      }
+      setAdminUsers((prev) => prev.filter((u) => u.id !== userId));
+      loadServices();
+    } catch {
+      setError("Erreur réseau lors de la suppression de l'utilisateur.");
+    } finally {
+      setAdminBusyId(null);
+    }
+  }
+
   function handleNavClick(e, targetRoute) {
     e.preventDefault();
     navigate(targetRoute);
@@ -339,12 +468,12 @@ export default function App() {
         </nav>
 
         <section className="hero">
-          <span className="hero-badge">Déposeurs d&apos;annonces ↔ Clients • Spring Boot + React + Docker</span>
+          <span className="hero-badge">Rôles Admin • Déposeur d&apos;annonce • Client</span>
           <h1>Proposez vos services ou réservez ceux dont vous avez besoin.</h1>
           <p className="hero-text">
-            Publiez une annonce en tant que <strong>déposeur d&apos;annonce</strong> (bricolage,
-            informatique, cours, transport…) ou parcourez le catalogue pour réserver un service
-            en tant que <strong>client</strong> et suivre son avancement jusqu&apos;à la réalisation.
+            Inscrivez-vous en tant que <strong>Déposeur d&apos;annonce</strong> pour publier vos
+            prestations, en tant que <strong>Client</strong> pour réserver des services, ou
+            connectez-vous en <strong>Administrateur</strong> pour superviser la plateforme.
           </p>
           <div className="hero-actions">
             {session?.token ? (
@@ -353,7 +482,7 @@ export default function App() {
                 className="cta-primary"
                 onClick={(e) => handleNavClick(e, 'services')}
               >
-                Accéder aux services →
+                Accéder à mon espace →
               </a>
             ) : (
               <>
@@ -386,32 +515,32 @@ export default function App() {
         <section className="features">
           <article className="feature-card">
             <div className="feature-icon">📢</div>
-            <h3>Espace Déposeur d&apos;annonce</h3>
+            <h3>Déposeur d&apos;annonce</h3>
             <p>
-              Déposez vos services avec catégorie, tarif, ville et description, puis suivez
-              en un coup d&apos;œil quel client a réservé votre annonce.
+              Publiez vos services avec tarif, catégorie et ville, suivez vos réservations clients
+              et clôturez les prestations réalisées.
             </p>
           </article>
           <article className="feature-card">
             <div className="feature-icon">🤝</div>
-            <h3>Espace Client</h3>
+            <h3>Client</h3>
             <p>
-              Recherchez parmi les annonces disponibles, réservez en un clic, annulez si besoin
-              et validez le service une fois réalisé.
+              Recherchez parmi les annonces disponibles, réservez en un clic et suivez toutes vos
+              réservations depuis votre espace.
             </p>
           </article>
           <article className="feature-card">
-            <div className="feature-icon">🔒</div>
-            <h3>Comptes sécurisés & API Swagger</h3>
+            <div className="feature-icon">🛡️</div>
+            <h3>Administrateur</h3>
             <p>
-              Authentification JWT, mots de passe chiffrés (BCrypt), base PostgreSQL persistante
-              et API REST complète documentée dans Swagger UI.
+              Gérez tous les comptes utilisateurs, attribuez ou modifiez les rôles et modérez
+              l&apos;ensemble des annonces de la plateforme.
             </p>
           </article>
         </section>
 
         <footer className="footer">
-          <span>Services Hub — Mise en relation Déposeur d&apos;annonce &amp; Client</span>
+          <span>Services Hub — Spring Boot + React + PostgreSQL + RBAC JWT</span>
           <div className="footer-links">
             <a href="/connexion" onClick={(e) => handleNavClick(e, 'login')}>
               Page de connexion
@@ -442,7 +571,7 @@ export default function App() {
           <header className="header">
             <div>
               <h1>Espace Utilisateur</h1>
-              <p className="subtitle">Connectez-vous pour déposer une annonce ou réserver un service</p>
+              <p className="subtitle">Connectez-vous ou créez votre compte avec votre rôle</p>
             </div>
             <a
               className="swagger-link"
@@ -474,6 +603,30 @@ export default function App() {
           {authError && <div className="alert">{authError}</div>}
 
           <form className="auth-form" onSubmit={handleAuthSubmit}>
+            {authMode === 'register' && (
+              <div className="field">
+                <span>Choisissez votre rôle</span>
+                <div className="role-picker">
+                  <button
+                    type="button"
+                    className={`role-option ${registerRole === 'CLIENT' ? 'selected' : ''}`}
+                    onClick={() => setRegisterRole('CLIENT')}
+                  >
+                    <strong>🤝 Client</strong>
+                    <small>Réserver des services</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`role-option ${registerRole === 'PUBLISHER' ? 'selected' : ''}`}
+                    onClick={() => setRegisterRole('PUBLISHER')}
+                  >
+                    <strong>📢 Déposeur d&apos;annonce</strong>
+                    <small>Publier mes services</small>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <label className="field">
               <span>Nom d&apos;utilisateur</span>
               <input
@@ -519,10 +672,16 @@ export default function App() {
               {authLoading
                 ? 'Patientez...'
                 : authMode === 'register'
-                ? 'Créer mon compte'
+                ? `Créer mon compte (${ROLE_LABELS[registerRole]})`
                 : 'Se connecter'}
             </button>
           </form>
+
+          {authMode === 'login' && (
+            <p className="demo-hint">
+              Compte administrateur par défaut : <code>admin</code> / <code>admin123</code>
+            </p>
+          )}
         </main>
       </div>
     );
@@ -562,7 +721,10 @@ export default function App() {
               {session?.token ? (
                 <>
                   Connecté en tant que <strong>{session.displayName}</strong>{' '}
-                  <span className="user-badge">@{session.username}</span>
+                  <span className="user-badge">@{session.username}</span>{' '}
+                  <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
+                    {ROLE_LABELS[userRole] || userRole}
+                  </span>
                 </>
               ) : (
                 'Parcourez les annonces — connectez-vous pour déposer ou réserver un service'
@@ -583,13 +745,18 @@ export default function App() {
             </a>
             {session?.token ? (
               <>
-                <button
-                  type="button"
-                  className="publish-toggle-btn"
-                  onClick={() => setShowForm((v) => !v)}
-                >
-                  {showForm ? 'Fermer le formulaire' : '+ Déposer une annonce'}
-                </button>
+                {canPublish && (
+                  <button
+                    type="button"
+                    className="publish-toggle-btn"
+                    onClick={() => {
+                      if (activeTab === 'admin') setActiveTab('all');
+                      setShowForm((v) => !v);
+                    }}
+                  >
+                    {showForm ? 'Fermer le formulaire' : '+ Déposer une annonce'}
+                  </button>
+                )}
                 <button type="button" className="logout-btn" onClick={handleLogout}>
                   Déconnexion
                 </button>
@@ -606,7 +773,7 @@ export default function App() {
           </div>
         </header>
 
-        {showForm && session?.token && (
+        {showForm && canPublish && (
           <form className="publish-form" onSubmit={handlePublish}>
             <h2>Déposer une nouvelle annonce de service</h2>
             <div className="publish-grid">
@@ -683,7 +850,11 @@ export default function App() {
               >
                 Annuler
               </button>
-              <button type="submit" className="primary-btn" disabled={submitting || title.trim().length < 3}>
+              <button
+                type="submit"
+                className="primary-btn"
+                disabled={submitting || title.trim().length < 3}
+              >
                 {submitting ? 'Publication...' : "Publier l'annonce"}
               </button>
             </div>
@@ -693,7 +864,11 @@ export default function App() {
         {error && (
           <div className="alert">
             <span>{error}</span>
-            <button type="button" className="retry-btn" onClick={loadServices}>
+            <button
+              type="button"
+              className="retry-btn"
+              onClick={activeTab === 'admin' ? loadAdminUsers : loadServices}
+            >
               Actualiser
             </button>
           </div>
@@ -707,159 +882,234 @@ export default function App() {
           >
             Catalogue ({services.length}) · <strong>{openCount} dispo</strong>
           </button>
-          {session?.token && (
-            <>
-              <button
-                type="button"
-                className={activeTab === 'announcements' ? 'active' : ''}
-                onClick={() => setActiveTab('announcements')}
-              >
-                Mes annonces déposées ({myAnnouncements.length})
-              </button>
-              <button
-                type="button"
-                className={activeTab === 'bookings' ? 'active' : ''}
-                onClick={() => setActiveTab('bookings')}
-              >
-                Mes réservations client ({myBookings.length})
-              </button>
-            </>
+          {canPublish && (
+            <button
+              type="button"
+              className={activeTab === 'announcements' ? 'active' : ''}
+              onClick={() => setActiveTab('announcements')}
+            >
+              Mes annonces déposées ({myAnnouncements.length})
+            </button>
+          )}
+          {canBook && (
+            <button
+              type="button"
+              className={activeTab === 'bookings' ? 'active' : ''}
+              onClick={() => setActiveTab('bookings')}
+            >
+              Mes réservations client ({myBookings.length})
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              className={activeTab === 'admin' ? 'active admin-tab' : 'admin-tab'}
+              onClick={() => setActiveTab('admin')}
+            >
+              🛡️ Administration ({adminUsers.length || 'Utilisateurs'})
+            </button>
           )}
         </div>
 
-        <div className="filter-bar">
-          <input
-            type="text"
-            className="search-input"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher un service, une ville, un déposeur..."
-          />
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-          >
-            <option value="ALL">Toutes catégories</option>
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="ALL">Tous statuts</option>
-            <option value="OPEN">Disponible</option>
-            <option value="RESERVED">Réservé</option>
-            <option value="COMPLETED">Terminé</option>
-          </select>
-        </div>
-
-        {loading ? (
-          <p className="empty">Chargement des annonces...</p>
-        ) : visibleServices.length === 0 ? (
-          <p className="empty">
-            {activeTab === 'announcements'
-              ? "Vous n'avez encore déposé aucune annonce. Cliquez sur « + Déposer une annonce »."
-              : activeTab === 'bookings'
-              ? "Vous n'avez encore réservé aucun service dans le catalogue."
-              : 'Aucune annonce ne correspond à vos critères.'}
-          </p>
+        {activeTab === 'admin' && isAdmin ? (
+          <section className="admin-panel">
+            <h2>Gestion des utilisateurs et des rôles</h2>
+            {adminLoading ? (
+              <p className="empty">Chargement des comptes utilisateurs...</p>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Utilisateur</th>
+                      <th>Nom affiché</th>
+                      <th>Rôle</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adminUsers.map((u) => {
+                      const isSelf = u.username === session.username;
+                      const busy = adminBusyId === u.id;
+                      return (
+                        <tr key={u.id}>
+                          <td>#{u.id}</td>
+                          <td>
+                            <strong>@{u.username}</strong>
+                            {isSelf && <span className="me-pill">Vous</span>}
+                          </td>
+                          <td>{u.displayName}</td>
+                          <td>
+                            <select
+                              value={u.role}
+                              disabled={busy || isSelf}
+                              onChange={(e) => handleAdminChangeRole(u.id, e.target.value)}
+                            >
+                              <option value="CLIENT">Client</option>
+                              <option value="PUBLISHER">Déposeur d&apos;annonce</option>
+                              <option value="ADMIN">Administrateur</option>
+                            </select>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="delete-btn"
+                              disabled={busy || isSelf}
+                              onClick={() => handleAdminDeleteUser(u.id)}
+                            >
+                              Supprimer
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         ) : (
-          <div className="service-list">
-            {visibleServices.map((service) => {
-              const isPublisher = myUsername && service.publisherUsername === myUsername;
-              const isClient = myUsername && service.clientUsername === myUsername;
-              const busy = actionId === service.id;
+          <>
+            <div className="filter-bar">
+              <input
+                type="text"
+                className="search-input"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Rechercher un service, une ville, un déposeur..."
+              />
+              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                <option value="ALL">Toutes catégories</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                <option value="ALL">Tous statuts</option>
+                <option value="OPEN">Disponible</option>
+                <option value="RESERVED">Réservé</option>
+                <option value="COMPLETED">Terminé</option>
+              </select>
+            </div>
 
-              return (
-                <article key={service.id} className={`service-card status-${service.status.toLowerCase()}`}>
-                  <div className="service-top">
-                    <div className="service-meta">
-                      <span className={`status-badge status-${service.status.toLowerCase()}`}>
-                        {STATUS_LABELS[service.status] || service.status}
-                      </span>
-                      <span className="category-badge">{service.category}</span>
-                      {service.location && <span className="location-badge">📍 {service.location}</span>}
-                    </div>
-                    <div className="service-price">
-                      {service.price !== null && service.price !== undefined
-                        ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
-                        : 'Prix à convenir'}
-                    </div>
-                  </div>
+            {loading ? (
+              <p className="empty">Chargement des annonces...</p>
+            ) : visibleServices.length === 0 ? (
+              <p className="empty">
+                {activeTab === 'announcements'
+                  ? "Vous n'avez encore déposé aucune annonce. Cliquez sur « + Déposer une annonce »."
+                  : activeTab === 'bookings'
+                  ? "Vous n'avez encore réservé aucun service dans le catalogue."
+                  : 'Aucune annonce ne correspond à vos critères.'}
+              </p>
+            ) : (
+              <div className="service-list">
+                {visibleServices.map((service) => {
+                  const isPublisher = myUsername && service.publisherUsername === myUsername;
+                  const isClient = myUsername && service.clientUsername === myUsername;
+                  const busy = actionId === service.id;
 
-                  <h3 className="service-title">{service.title}</h3>
-                  {service.description && <p className="service-desc">{service.description}</p>}
-
-                  <div className="service-parties">
-                    <div className="party">
-                      <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
-                      <strong>{service.publisherDisplayName}</strong>{' '}
-                      <span className="party-handle">@{service.publisherUsername}</span>
-                      {isPublisher && <span className="me-pill">Vous</span>}
-                    </div>
-                    {service.clientUsername && (
-                      <div className="party">
-                        <span className="party-label">Client :</span>{' '}
-                        <strong>{service.clientDisplayName}</strong>{' '}
-                        <span className="party-handle">@{service.clientUsername}</span>
-                        {isClient && <span className="me-pill client-pill">Vous</span>}
+                  return (
+                    <article
+                      key={service.id}
+                      className={`service-card status-${service.status.toLowerCase()}`}
+                    >
+                      <div className="service-top">
+                        <div className="service-meta">
+                          <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                            {STATUS_LABELS[service.status] || service.status}
+                          </span>
+                          <span className="category-badge">{service.category}</span>
+                          {service.location && (
+                            <span className="location-badge">📍 {service.location}</span>
+                          )}
+                        </div>
+                        <div className="service-price">
+                          {service.price !== null && service.price !== undefined
+                            ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
+                            : 'Prix à convenir'}
+                        </div>
                       </div>
-                    )}
-                  </div>
 
-                  <div className="service-actions">
-                    {service.status === 'OPEN' && !isPublisher && (
-                      <button
-                        type="button"
-                        className="book-btn"
-                        disabled={busy}
-                        onClick={() => handleServiceAction(service.id, 'book')}
-                      >
-                        {session?.token
-                          ? busy
-                            ? 'Réservation...'
-                            : 'Réserver ce service (Client)'
-                          : 'Se connecter pour réserver'}
-                      </button>
-                    )}
+                      <h3 className="service-title">{service.title}</h3>
+                      {service.description && <p className="service-desc">{service.description}</p>}
 
-                    {service.status === 'RESERVED' && (isPublisher || isClient) && (
-                      <>
-                        <button
-                          type="button"
-                          className="complete-btn"
-                          disabled={busy}
-                          onClick={() => handleServiceAction(service.id, 'complete')}
-                        >
-                          ✓ Marquer terminé
-                        </button>
-                        <button
-                          type="button"
-                          className="cancel-btn"
-                          disabled={busy}
-                          onClick={() => handleServiceAction(service.id, 'cancel')}
-                        >
-                          Annuler la réservation
-                        </button>
-                      </>
-                    )}
+                      <div className="service-parties">
+                        <div className="party">
+                          <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
+                          <strong>{service.publisherDisplayName}</strong>{' '}
+                          <span className="party-handle">@{service.publisherUsername}</span>
+                          {isPublisher && <span className="me-pill">Vous</span>}
+                        </div>
+                        {service.clientUsername && (
+                          <div className="party">
+                            <span className="party-label">Client :</span>{' '}
+                            <strong>{service.clientDisplayName}</strong>{' '}
+                            <span className="party-handle">@{service.clientUsername}</span>
+                            {isClient && <span className="me-pill client-pill">Vous</span>}
+                          </div>
+                        )}
+                      </div>
 
-                    {isPublisher && (
-                      <button
-                        type="button"
-                        className="delete-btn"
-                        disabled={busy}
-                        onClick={() => handleServiceAction(service.id, '', 'DELETE')}
-                      >
-                        Supprimer l&apos;annonce
-                      </button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                      <div className="service-actions">
+                        {service.status === 'OPEN' && !isPublisher && (!session?.token || canBook) && (
+                          <button
+                            type="button"
+                            className="book-btn"
+                            disabled={busy}
+                            onClick={() => handleServiceAction(service.id, 'book')}
+                          >
+                            {session?.token
+                              ? busy
+                                ? 'Réservation...'
+                                : 'Réserver ce service (Client)'
+                              : 'Se connecter pour réserver'}
+                          </button>
+                        )}
+
+                        {service.status === 'RESERVED' && (isPublisher || isClient || isAdmin) && (
+                          <>
+                            <button
+                              type="button"
+                              className="complete-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, 'complete')}
+                            >
+                              ✓ Marquer terminé
+                            </button>
+                            <button
+                              type="button"
+                              className="cancel-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, 'cancel')}
+                            >
+                              Annuler la réservation
+                            </button>
+                          </>
+                        )}
+
+                        {(isPublisher || isAdmin) && (
+                          <button
+                            type="button"
+                            className="delete-btn"
+                            disabled={busy}
+                            onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                          >
+                            {isAdmin && !isPublisher
+                              ? "Supprimer l'annonce (Admin)"
+                              : "Supprimer l'annonce"}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>

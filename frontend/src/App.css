@@ -335,6 +335,130 @@ body {
   background: #fef3c7;
 }
 
+/* Rôles & Panneau Administration */
+.role-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.role-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  border: 2px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+}
+
+.role-option small {
+  font-weight: 400;
+  color: #64748b;
+}
+
+.role-option.selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+
+.role-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 2px 9px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  border-radius: 999px;
+}
+
+.role-badge.role-admin {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+
+.role-badge.role-publisher {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.role-badge.role-client {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.demo-hint {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  font-size: 0.84rem;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.demo-hint code {
+  padding: 1px 5px;
+  background: #e2e8f0;
+  border-radius: 4px;
+  color: #0f172a;
+}
+
+.view-tabs button.admin-tab.active {
+  background: #6b21a8;
+  border-color: #6b21a8;
+}
+
+.admin-panel h2 {
+  margin: 0 0 14px;
+  font-size: 1.12rem;
+  color: #0f172a;
+}
+
+.admin-table-wrap {
+  overflow-x: auto;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+}
+
+.admin-table th {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  background: #f8fafc;
+}
+
+.admin-table select {
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 0.88rem;
+}
+
+.admin-table button:disabled,
+.admin-table select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .auth-card {
   max-width: 480px;
 }

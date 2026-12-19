@@ -1,5 +1,6 @@
-package com.example.todo;
+package com.bindj.services.entities;
 
+import com.bindj.services.enums.ServiceStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
