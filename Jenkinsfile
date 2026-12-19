@@ -23,7 +23,7 @@ pipeline {
 
         stage('Déploiement (Docker Compose)') {
             steps {
-                bat 'docker compose up -d'
+                bat 'docker compose up -d --force-recreate --remove-orphans'
             }
         }
 
