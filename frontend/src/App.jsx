@@ -229,7 +229,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (route === 'services') {
+    if (route === 'services' || route === 'home') {
       loadServices();
       loadCategories();
     }
@@ -682,27 +682,17 @@ export default function App() {
             prestations, en tant que <strong>Client</strong> pour réserver des services, ou
             connectez-vous en <strong>Administrateur</strong> pour superviser la plateforme.
           </p>
-          <div className="hero-actions">
-            {session?.token ? (
+          {!session?.token && (
+            <div className="hero-actions">
               <a
                 href="/services"
-                className="cta-primary"
+                className="cta-secondary"
                 onClick={(e) => handleNavClick(e, 'services')}
               >
-                Accéder à mon espace →
+                Parcourir les annonces
               </a>
-            ) : (
-              <>
-                <a
-                  href="/services"
-                  className="cta-secondary"
-                  onClick={(e) => handleNavClick(e, 'services')}
-                >
-                  Parcourir les annonces
-                </a>
-              </>
-            )}
-          </div>
+            </div>
+          )}
         </section>
 
         <section className="features">
@@ -710,26 +700,82 @@ export default function App() {
             <div className="feature-icon">📢</div>
             <h3>Déposeur d&apos;annonce</h3>
             <p>
-              Publiez vos services avec tarif, catégorie et ville, suivez vos réservations clients
-              et clôturez les prestations réalisées.
+              Publiez vos services avec tarif, photos et ville, et suivez vos réservations.
             </p>
           </article>
           <article className="feature-card">
             <div className="feature-icon">🤝</div>
             <h3>Client</h3>
             <p>
-              Recherchez parmi les annonces disponibles, réservez en un clic et suivez toutes vos
-              réservations depuis votre espace.
+              Parcourez les annonces disponibles, réservez en un clic et suivez l&apos;avancement.
             </p>
           </article>
           <article className="feature-card">
             <div className="feature-icon">🛡️</div>
             <h3>Administrateur</h3>
             <p>
-              Gérez tous les comptes utilisateurs, attribuez ou modifiez les rôles et modérez
-              l&apos;ensemble des annonces de la plateforme.
+              Gérez les comptes, rôles, catégories en base et modérez les annonces.
             </p>
           </article>
+        </section>
+
+        <section className="home-listings">
+          <div className="home-listings-head">
+            <h2>Annonces récentes ({services.length})</h2>
+            <a
+              href="/services"
+              className="home-see-all"
+              onClick={(e) => handleNavClick(e, 'services')}
+            >
+              Voir tout le catalogue →
+            </a>
+          </div>
+          {loading ? (
+            <p className="home-listings-empty">Chargement des annonces...</p>
+          ) : services.length === 0 ? (
+            <p className="home-listings-empty">
+              Aucune annonce publiée pour le moment. Connectez-vous pour déposer la première !
+            </p>
+          ) : (
+            <div className="home-listings-grid">
+              {services.slice(0, 6).map((service) => (
+                <article
+                  key={service.id}
+                  className="home-listing-card"
+                  onClick={() => navigate('services')}
+                >
+                  {service.photoUrls && service.photoUrls.length > 0 && (
+                    <div className="home-listing-photo">
+                      <img src={service.photoUrls[0]} alt={service.title} />
+                    </div>
+                  )}
+                  <div className="home-listing-body">
+                    <div className="home-listing-top">
+                      <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                        {STATUS_LABELS[service.status] || service.status}
+                      </span>
+                      <span className="home-listing-price">
+                        {service.price !== null && service.price !== undefined
+                          ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
+                          : 'À convenir'}
+                      </span>
+                    </div>
+                    <h3>{service.title}</h3>
+                    <div className="home-listing-meta">
+                      <span>{service.category}</span>
+                      {service.location && <span>• 📍 {service.location}</span>}
+                    </div>
+                    {service.description && (
+                      <p className="home-listing-desc">{service.description}</p>
+                    )}
+                    <div className="home-listing-pub">
+                      Par <strong>{service.publisherDisplayName}</strong>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         <footer className="footer">
