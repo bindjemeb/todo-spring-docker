@@ -58,7 +58,7 @@ public class TaskController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Supprimer une tâche")
+    @Operation(summary = "Supprimer une tâches")
     @ApiResponses({
             @ApiResponse(responseCode = "204", description = "Tâche supprimée"),
             @ApiResponse(responseCode = "404", description = "Tâche introuvable")
