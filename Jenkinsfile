@@ -1,0 +1,48 @@
+pipeline {
+    agent any
+
+    environment {
+        PATH = "C:\\Program Files\\Docker\\Docker\\resources\\bin;${env.PATH}"
+        COMPOSE_PROJECT_NAME = 'todo-spring-docker'
+    }
+
+    stages {
+        stage('Vérification des outils') {
+            steps {
+                bat 'git --version'
+                bat 'docker --version'
+                bat 'docker compose version'
+            }
+        }
+
+        stage('Build (Maven + Image Docker)') {
+            steps {
+                bat 'docker compose build'
+            }
+        }
+
+        stage('Déploiement (Docker Compose)') {
+            steps {
+                bat 'docker compose up -d'
+            }
+        }
+
+        stage('Test de santé (API + Swagger)') {
+            steps {
+                bat 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$ready=$false; for($i=1;$i -le 30;$i++){ try{ $r=Invoke-WebRequest -Uri http://localhost:8080/api/tasks -UseBasicParsing -TimeoutSec 3; if($r.StatusCode -eq 200){ Write-Host (\'API /api/tasks OK (HTTP 200) apres \' + $i + \' tentative(s).\'); $ready=$true; break } } catch{ Write-Host (\'En attente de Spring Boot (\' + $i + \'/30)...\'); Start-Sleep -Seconds 2 } }; if(-not $ready){ exit 1 }; $s=Invoke-WebRequest -Uri http://localhost:8080/v3/api-docs -UseBasicParsing -TimeoutSec 5; Write-Host (\'OpenAPI /v3/api-docs OK (HTTP \' + $s.StatusCode + \').\')"'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Déploiement réussi !'
+            echo 'API     : http://localhost:8080/api/tasks'
+            echo 'Swagger : http://localhost:8080/swagger-ui.html'
+        }
+        failure {
+            echo 'Le pipeline a échoué. Derniers logs du conteneur todo-springboot :'
+            bat 'docker logs todo-springboot --tail 50 || exit /b 0'
+        }
+    }
+}
