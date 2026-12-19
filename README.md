@@ -12,6 +12,13 @@ docker compose up --build
 
 L'API est disponible sur `http://localhost:8080/api/tasks`.
 
+## Frontend React (conteneur séparé)
+
+L'interface web React (servie par Nginx dans le conteneur `todo-frontend`) est disponible sur :
+- **Application React** : `http://localhost:3000`
+
+Nginx redirige automatiquement les appels `/api/*` vers le conteneur Spring Boot (`app:8080`).
+
 ## Documentation Swagger / OpenAPI
 
 Une fois les conteneurs démarrés :
