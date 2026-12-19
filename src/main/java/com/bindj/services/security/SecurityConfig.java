@@ -53,11 +53,11 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/services").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/services", "/api/services/photos/*").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/services").hasAnyRole("PUBLISHER", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/services", "/api/services/*/photos").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/services/**").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/services/my-announcements").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/services/*/book").hasAnyRole("CLIENT", "ADMIN")

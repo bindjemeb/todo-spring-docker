@@ -6,6 +6,7 @@ import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
+import com.bindj.services.repositories.ServicePhotoRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,10 +34,16 @@ public class AdminController {
 
     private final AppUserRepository userRepository;
     private final ServiceListingRepository serviceRepository;
+    private final ServicePhotoRepository photoRepository;
 
-    public AdminController(AppUserRepository userRepository, ServiceListingRepository serviceRepository) {
+    public AdminController(
+            AppUserRepository userRepository,
+            ServiceListingRepository serviceRepository,
+            ServicePhotoRepository photoRepository
+    ) {
         this.userRepository = userRepository;
         this.serviceRepository = serviceRepository;
+        this.photoRepository = photoRepository;
     }
 
     public record UserSummary(Long id, String username, String displayName, Role role) {
@@ -102,8 +109,11 @@ public class AdminController {
             serviceRepository.save(s);
         }
 
-        // Supprime les annonces déposées par cet utilisateur
+        // Supprime les photos puis les annonces déposées par cet utilisateur
         List<ServiceListing> ads = serviceRepository.findByPublisherOrderByCreatedAtDesc(target);
+        for (ServiceListing ad : ads) {
+            photoRepository.deleteByServiceListingId(ad.getId());
+        }
         serviceRepository.deleteAll(ads);
 
         userRepository.delete(target);

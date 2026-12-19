@@ -4,6 +4,8 @@ const SERVICES_API = '/api/services';
 const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
+const MAX_PHOTOS = 4;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 const CATEGORIES = [
   'Bricolage',
@@ -77,7 +79,12 @@ export default function App() {
   const [price, setPrice] = useState('');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
+  const [selectedPhotos, setSelectedPhotos] = useState([]); // [{ file, previewUrl }]
+  const [photoError, setPhotoError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Lightbox state: { urls: string[], index: number, title: string } | null
+  const [lightbox, setLightbox] = useState(null);
 
   const userRole = session?.role || null;
   const isAdmin = userRole === 'ADMIN';
@@ -275,6 +282,55 @@ export default function App() {
     }
   }
 
+  function clearSelectedPhotos() {
+    selectedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    setSelectedPhotos([]);
+    setPhotoError('');
+  }
+
+  function handleSelectPhotos(e) {
+    const incoming = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (incoming.length === 0) return;
+
+    setPhotoError('');
+    const remaining = MAX_PHOTOS - selectedPhotos.length;
+    if (remaining <= 0) {
+      setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+      return;
+    }
+
+    const accepted = [];
+    for (const file of incoming) {
+      if (!file.type.startsWith('image/')) {
+        setPhotoError('Seules les images (JPEG, PNG, WebP, GIF) sont acceptées.');
+        continue;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        setPhotoError(`« ${file.name} » dépasse la limite de 5 Mo.`);
+        continue;
+      }
+      if (accepted.length >= remaining) {
+        setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+        break;
+      }
+      accepted.push({ file, previewUrl: URL.createObjectURL(file) });
+    }
+
+    if (accepted.length > 0) {
+      setSelectedPhotos((prev) => [...prev, ...accepted]);
+    }
+  }
+
+  function handleRemoveSelectedPhoto(index) {
+    setSelectedPhotos((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
+    setPhotoError('');
+  }
+
   async function handlePublish(e) {
     e.preventDefault();
     if (!session?.token) {
@@ -288,6 +344,7 @@ export default function App() {
     try {
       setSubmitting(true);
       setError('');
+      setPhotoError('');
       const payload = {
         title: trimmedTitle,
         category,
@@ -310,17 +367,100 @@ export default function App() {
         setError(await extractErrorMessage(res, "Impossible de publier l'annonce."));
         return;
       }
-      const created = await res.json();
+      let created = await res.json();
+
+      if (selectedPhotos.length > 0) {
+        const formData = new FormData();
+        selectedPhotos.forEach((p) => formData.append('files', p.file));
+        const uploadRes = await fetch(`${SERVICES_API}/${created.id}/photos`, {
+          method: 'POST',
+          headers: authHeaders(),
+          body: formData,
+        });
+        if (uploadRes.ok) {
+          created = await uploadRes.json();
+        } else {
+          setError(
+            await extractErrorMessage(
+              uploadRes,
+              "L'annonce a été créée mais l'envoi des photos a échoué."
+            )
+          );
+        }
+      }
+
       setServices((prev) => [created, ...prev]);
       setTitle('');
       setPrice('');
       setLocation('');
       setDescription('');
+      clearSelectedPhotos();
       setShowForm(false);
     } catch {
       setError("Impossible de publier l'annonce.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleUploadMorePhotos(serviceId, e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) {
+        setError('Seules les images (JPEG, PNG, WebP, GIF) sont acceptées.');
+        return;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        setError(`« ${file.name} » dépasse la limite de 5 Mo.`);
+        return;
+      }
+    }
+
+    try {
+      setActionId(serviceId);
+      setError('');
+      const formData = new FormData();
+      files.forEach((f) => formData.append('files', f));
+      const res = await fetch(`${SERVICES_API}/${serviceId}/photos`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: formData,
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'ajouter ces photos."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === serviceId ? updated : s)));
+    } catch {
+      setError("Erreur réseau lors de l'envoi des photos.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleDeletePhoto(serviceId, photoUrl) {
+    const photoId = photoUrl.split('/').pop();
+    try {
+      setActionId(serviceId);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${serviceId}/photos/${photoId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de supprimer cette photo.'));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === serviceId ? updated : s)));
+    } catch {
+      setError('Erreur réseau lors de la suppression de la photo.');
+    } finally {
+      setActionId(null);
     }
   }
 
@@ -827,11 +967,60 @@ export default function App() {
               />
             </label>
 
+            <div className="field">
+              <span>
+                Photos de l&apos;annonce ({selectedPhotos.length}/{MAX_PHOTOS} max — 5 Mo/photo)
+              </span>
+              <div className="photo-upload-row">
+                <label className={`photo-picker-btn ${selectedPhotos.length >= MAX_PHOTOS ? 'disabled' : ''}`}>
+                  📷 Choisir des photos
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    multiple
+                    disabled={submitting || selectedPhotos.length >= MAX_PHOTOS}
+                    onChange={handleSelectPhotos}
+                  />
+                </label>
+                {selectedPhotos.length > 0 && (
+                  <button
+                    type="button"
+                    className="logout-btn"
+                    onClick={clearSelectedPhotos}
+                    disabled={submitting}
+                  >
+                    Tout retirer
+                  </button>
+                )}
+              </div>
+              {photoError && <p className="photo-error">{photoError}</p>}
+              {selectedPhotos.length > 0 && (
+                <div className="photo-preview-grid">
+                  {selectedPhotos.map((p, idx) => (
+                    <div key={p.previewUrl} className="photo-thumb">
+                      <img src={p.previewUrl} alt={`Aperçu ${idx + 1}`} />
+                      <button
+                        type="button"
+                        className="photo-remove-btn"
+                        title="Retirer cette photo"
+                        onClick={() => handleRemoveSelectedPhoto(idx)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="publish-actions">
               <button
                 type="button"
                 className="logout-btn"
-                onClick={() => setShowForm(false)}
+                onClick={() => {
+                  clearSelectedPhotos();
+                  setShowForm(false);
+                }}
                 disabled={submitting}
               >
                 Annuler
@@ -1023,6 +1212,37 @@ export default function App() {
                       <h3 className="service-title">{service.title}</h3>
                       {service.description && <p className="service-desc">{service.description}</p>}
 
+                      {service.photoUrls && service.photoUrls.length > 0 && (
+                        <div className="service-gallery">
+                          {service.photoUrls.map((url, idx) => (
+                            <div key={url} className="gallery-item">
+                              <img
+                                src={url}
+                                alt={`${service.title} - photo ${idx + 1}`}
+                                onClick={() =>
+                                  setLightbox({
+                                    urls: service.photoUrls,
+                                    index: idx,
+                                    title: service.title,
+                                  })
+                                }
+                              />
+                              {(isPublisher || isAdmin) && (
+                                <button
+                                  type="button"
+                                  className="photo-remove-btn"
+                                  title="Supprimer cette photo"
+                                  disabled={busy}
+                                  onClick={() => handleDeletePhoto(service.id, url)}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <div className="service-parties">
                         <div className="party">
                           <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
@@ -1078,16 +1298,30 @@ export default function App() {
                         )}
 
                         {(isPublisher || isAdmin) && (
-                          <button
-                            type="button"
-                            className="delete-btn"
-                            disabled={busy}
-                            onClick={() => handleServiceAction(service.id, '', 'DELETE')}
-                          >
-                            {isAdmin && !isPublisher
-                              ? "Supprimer l'annonce (Admin)"
-                              : "Supprimer l'annonce"}
-                          </button>
+                          <>
+                            {(service.photoUrls?.length || 0) < MAX_PHOTOS && (
+                              <label className="add-photo-inline-btn">
+                                📷 + Photos ({service.photoUrls?.length || 0}/{MAX_PHOTOS})
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp,image/gif"
+                                  multiple
+                                  disabled={busy}
+                                  onChange={(e) => handleUploadMorePhotos(service.id, e)}
+                                />
+                              </label>
+                            )}
+                            <button
+                              type="button"
+                              className="delete-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                            >
+                              {isAdmin && !isPublisher
+                                ? "Supprimer l'annonce (Admin)"
+                                : "Supprimer l'annonce"}
+                            </button>
+                          </>
                         )}
                       </div>
                     </article>
@@ -1098,6 +1332,56 @@ export default function App() {
           </>
         )}
       </main>
+
+      {lightbox && (
+        <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+          <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="lightbox-close"
+              onClick={() => setLightbox(null)}
+              aria-label="Fermer"
+            >
+              ×
+            </button>
+            <img
+              src={lightbox.urls[lightbox.index]}
+              alt={`${lightbox.title} - photo ${lightbox.index + 1}`}
+            />
+            <div className="lightbox-footer">
+              <span>
+                {lightbox.title} ({lightbox.index + 1}/{lightbox.urls.length})
+              </span>
+              {lightbox.urls.length > 1 && (
+                <div className="lightbox-nav">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox((prev) => ({
+                        ...prev,
+                        index: (prev.index - 1 + prev.urls.length) % prev.urls.length,
+                      }))
+                    }
+                  >
+                    ‹ Précédente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox((prev) => ({
+                        ...prev,
+                        index: (prev.index + 1) % prev.urls.length,
+                      }))
+                    }
+                  >
+                    Suivante ›
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

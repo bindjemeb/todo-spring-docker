@@ -2,39 +2,64 @@ package com.bindj.services.controllers;
 
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.ServiceListing;
+import com.bindj.services.entities.ServicePhoto;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.ServiceListingRepository;
+import com.bindj.services.repositories.ServicePhotoRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/services")
-@Tag(name = "Services", description = "Gestion des annonces de services entre déposeurs d'annonces, clients et admin")
+@Tag(name = "Services", description = "Gestion des annonces de services et photos entre déposeurs d'annonces, clients et admin")
 public class ServiceController {
 
-    private final ServiceListingRepository repository;
+    private static final int MAX_PHOTOS_PER_SERVICE = 4;
+    private static final long MAX_PHOTO_SIZE_BYTES = 5L * 1024 * 1024; // 5 Mo
+    private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif"
+    );
 
-    public ServiceController(ServiceListingRepository repository) {
+    private final ServiceListingRepository repository;
+    private final ServicePhotoRepository photoRepository;
+
+    public ServiceController(
+            ServiceListingRepository repository,
+            ServicePhotoRepository photoRepository
+    ) {
         this.repository = repository;
+        this.photoRepository = photoRepository;
     }
 
     public record CreateServiceRequest(
@@ -57,24 +82,31 @@ public class ServiceController {
             String publisherUsername,
             String publisherDisplayName,
             String clientUsername,
-            String clientDisplayName
-    ) {
-        public static ServiceDto from(ServiceListing s) {
-            return new ServiceDto(
-                    s.getId(),
-                    s.getTitle(),
-                    s.getDescription(),
-                    s.getCategory(),
-                    s.getPrice(),
-                    s.getLocation(),
-                    s.getStatus(),
-                    s.getCreatedAt(),
-                    s.getPublisher().getUsername(),
-                    s.getPublisher().getDisplayName(),
-                    s.getClient() != null ? s.getClient().getUsername() : null,
-                    s.getClient() != null ? s.getClient().getDisplayName() : null
-            );
-        }
+            String clientDisplayName,
+            List<String> photoUrls
+    ) {}
+
+    private ServiceDto toDto(ServiceListing s) {
+        List<String> photoUrls = photoRepository.findPhotoIdsByServiceId(s.getId())
+                .stream()
+                .map(photoId -> "/api/services/photos/" + photoId)
+                .toList();
+
+        return new ServiceDto(
+                s.getId(),
+                s.getTitle(),
+                s.getDescription(),
+                s.getCategory(),
+                s.getPrice(),
+                s.getLocation(),
+                s.getStatus(),
+                s.getCreatedAt(),
+                s.getPublisher().getUsername(),
+                s.getPublisher().getDisplayName(),
+                s.getClient() != null ? s.getClient().getUsername() : null,
+                s.getClient() != null ? s.getClient().getDisplayName() : null,
+                photoUrls
+        );
     }
 
     @GetMapping
@@ -82,7 +114,7 @@ public class ServiceController {
     public List<ServiceDto> findAll() {
         return repository.findAllByOrderByCreatedAtDesc()
                 .stream()
-                .map(ServiceDto::from)
+                .map(this::toDto)
                 .toList();
     }
 
@@ -93,7 +125,7 @@ public class ServiceController {
         AppUser currentUser = (AppUser) authentication.getPrincipal();
         return repository.findByPublisherOrderByCreatedAtDesc(currentUser)
                 .stream()
-                .map(ServiceDto::from)
+                .map(this::toDto)
                 .toList();
     }
 
@@ -104,7 +136,7 @@ public class ServiceController {
         AppUser currentUser = (AppUser) authentication.getPrincipal();
         return repository.findByClientOrderByCreatedAtDesc(currentUser)
                 .stream()
-                .map(ServiceDto::from)
+                .map(this::toDto)
                 .toList();
     }
 
@@ -134,7 +166,108 @@ public class ServiceController {
         listing.setCreatedAt(Instant.now());
         listing.setPublisher(publisher);
 
-        return ServiceDto.from(repository.save(listing));
+        return toDto(repository.save(listing));
+    }
+
+    @PostMapping(value = "/{id}/photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Ajouter jusqu'à 4 photos à une annonce (son Déposeur ou ADMIN)")
+    @SecurityRequirement(name = "bearerAuth")
+    @Transactional
+    public ServiceDto uploadPhotos(
+            @PathVariable Long id,
+            @RequestParam("files") List<MultipartFile> files,
+            Authentication authentication
+    ) {
+        AppUser currentUser = (AppUser) authentication.getPrincipal();
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+
+        boolean isAdmin = currentUser.getRole() == Role.ADMIN;
+        boolean isPublisher = listing.getPublisher().getId().equals(currentUser.getId());
+        if (!isAdmin && !isPublisher) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous ne pouvez ajouter des photos qu'à vos propres annonces.");
+        }
+
+        if (files == null || files.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez sélectionner au moins une photo.");
+        }
+
+        long existingCount = photoRepository.countByServiceListingId(id);
+        if (existingCount + files.size() > MAX_PHOTOS_PER_SERVICE) {
+            long remaining = Math.max(0, MAX_PHOTOS_PER_SERVICE - existingCount);
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Une annonce peut contenir au maximum " + MAX_PHOTOS_PER_SERVICE + " photos (places restantes : " + remaining + ")."
+            );
+        }
+
+        for (MultipartFile file : files) {
+            if (file.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Un des fichiers image est vide.");
+            }
+            if (file.getSize() > MAX_PHOTO_SIZE_BYTES) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Chaque photo doit faire au maximum 5 Mo.");
+            }
+            String contentType = file.getContentType();
+            if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Format non supporté (formats acceptés : JPEG, PNG, WebP, GIF)."
+                );
+            }
+
+            try {
+                ServicePhoto photo = new ServicePhoto(
+                        contentType.toLowerCase(),
+                        file.getOriginalFilename(),
+                        file.getBytes(),
+                        listing
+                );
+                photoRepository.save(photo);
+            } catch (IOException e) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur lors de la lecture de l'image.");
+            }
+        }
+
+        return toDto(listing);
+    }
+
+    @GetMapping("/photos/{photoId}")
+    @Operation(summary = "Récupérer une photo d'annonce par son identifiant")
+    public ResponseEntity<byte[]> getPhoto(@PathVariable Long photoId) {
+        ServicePhoto photo = photoRepository.findById(photoId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Photo introuvable."));
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(photo.getContentType()))
+                .cacheControl(CacheControl.maxAge(Duration.ofHours(24)).cachePublic())
+                .body(photo.getData());
+    }
+
+    @DeleteMapping("/{id}/photos/{photoId}")
+    @Operation(summary = "Supprimer une photo d'une annonce (son Déposeur ou ADMIN)")
+    @SecurityRequirement(name = "bearerAuth")
+    @Transactional
+    public ServiceDto deletePhoto(
+            @PathVariable Long id,
+            @PathVariable Long photoId,
+            Authentication authentication
+    ) {
+        AppUser currentUser = (AppUser) authentication.getPrincipal();
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+
+        boolean isAdmin = currentUser.getRole() == Role.ADMIN;
+        boolean isPublisher = listing.getPublisher().getId().equals(currentUser.getId());
+        if (!isAdmin && !isPublisher) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Action réservée au déposeur de l'annonce ou à un admin.");
+        }
+
+        ServicePhoto photo = photoRepository.findByIdAndServiceListingId(photoId, id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Photo introuvable."));
+
+        photoRepository.delete(photo);
+        return toDto(listing);
     }
 
     @PostMapping("/{id}/book")
@@ -160,7 +293,7 @@ public class ServiceController {
 
         listing.setClient(client);
         listing.setStatus(ServiceStatus.RESERVED);
-        return ServiceDto.from(repository.save(listing));
+        return toDto(repository.save(listing));
     }
 
     @PostMapping("/{id}/cancel")
@@ -184,7 +317,7 @@ public class ServiceController {
 
         listing.setClient(null);
         listing.setStatus(ServiceStatus.OPEN);
-        return ServiceDto.from(repository.save(listing));
+        return toDto(repository.save(listing));
     }
 
     @PostMapping("/{id}/complete")
@@ -207,25 +340,27 @@ public class ServiceController {
         }
 
         listing.setStatus(ServiceStatus.COMPLETED);
-        return ServiceDto.from(repository.save(listing));
+        return toDto(repository.save(listing));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Supprimer une annonce (son Déposeur ou ADMIN)")
+    @Operation(summary = "Supprimer une annonce et ses photos (son Déposeur ou ADMIN)")
     @SecurityRequirement(name = "bearerAuth")
+    @Transactional
     public void delete(@PathVariable Long id, Authentication authentication) {
         AppUser currentUser = (AppUser) authentication.getPrincipal();
 
+        ServiceListing listing;
         if (currentUser.getRole() == Role.ADMIN) {
-            ServiceListing listing = repository.findById(id)
+            listing = repository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
-            repository.delete(listing);
-            return;
+        } else {
+            listing = repository.findByIdAndPublisher(id, currentUser)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable ou non autorisée."));
         }
 
-        ServiceListing listing = repository.findByIdAndPublisher(id, currentUser)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable ou non autorisée."));
+        photoRepository.deleteByServiceListingId(listing.getId());
         repository.delete(listing);
     }
 }
