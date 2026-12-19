@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 const SERVICES_API = '/api/services';
 const CATEGORIES_API = '/api/categories';
+const MESSAGES_API = '/api/messages';
 const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
@@ -81,6 +82,16 @@ export default function App() {
   const [photoError, setPhotoError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Messaging state (Client <-> Producteur)
+  const [conversations, setConversations] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [activeConv, setActiveConv] = useState(null);
+  // activeConv: { serviceId, serviceTitle, serviceStatus, publisherUsername, publisherDisplayName, clientUsername, clientDisplayName }
+  const [threadMessages, setThreadMessages] = useState([]);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+
   // Lightbox state: { urls: string[], index: number, title: string } | null
   const [lightbox, setLightbox] = useState(null);
 
@@ -126,6 +137,11 @@ export default function App() {
     setActiveTab('all');
     setShowForm(false);
     setAdminUsers([]);
+    setConversations([]);
+    setUnreadCount(0);
+    setActiveConv(null);
+    setThreadMessages([]);
+    setMessageDraft('');
     setError('');
     navigate('home');
   }
@@ -230,12 +246,163 @@ export default function App() {
     }
   }
 
+  async function loadUnreadCount() {
+    if (!session?.token) return;
+    try {
+      const res = await fetch(`${MESSAGES_API}/unread-count`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        setUnreadCount(data.unreadCount || 0);
+      }
+    } catch {
+      // ignore background poll errors
+    }
+  }
+
+  async function loadConversations() {
+    if (!session?.token) return;
+    try {
+      const res = await fetch(`${MESSAGES_API}/conversations`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(data);
+        const totalUnread = data.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+        setUnreadCount(totalUnread);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async function loadThread(conv, silent = false) {
+    if (!session?.token || !conv) return;
+    try {
+      if (!silent) setThreadLoading(true);
+      const query = conv.clientUsername
+        ? `?clientUsername=${encodeURIComponent(conv.clientUsername)}`
+        : '';
+      const res = await fetch(`${MESSAGES_API}/services/${conv.serviceId}${query}`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        if (!silent) {
+          setError(await extractErrorMessage(res, 'Impossible de charger cette conversation.'));
+        }
+        return;
+      }
+      const data = await res.json();
+      setThreadMessages(data);
+      loadConversations();
+    } catch {
+      if (!silent) setError('Erreur réseau lors du chargement des messages.');
+    } finally {
+      if (!silent) setThreadLoading(false);
+    }
+  }
+
+  function openMessagingForService(service) {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    const isPub = service.publisherUsername === session.username;
+    setActiveTab('messages');
+    setShowForm(false);
+    setError('');
+
+    if (isPub) {
+      const existing = conversations.find((c) => c.serviceId === service.id);
+      if (existing) {
+        setActiveConv(existing);
+        loadThread(existing);
+      } else if (service.clientUsername) {
+        const conv = {
+          serviceId: service.id,
+          serviceTitle: service.title,
+          serviceStatus: service.status,
+          publisherUsername: service.publisherUsername,
+          publisherDisplayName: service.publisherDisplayName,
+          clientUsername: service.clientUsername,
+          clientDisplayName: service.clientDisplayName,
+        };
+        setActiveConv(conv);
+        loadThread(conv);
+      } else {
+        loadConversations();
+      }
+      return;
+    }
+
+    const conv = {
+      serviceId: service.id,
+      serviceTitle: service.title,
+      serviceStatus: service.status,
+      publisherUsername: service.publisherUsername,
+      publisherDisplayName: service.publisherDisplayName,
+      clientUsername: session.username,
+      clientDisplayName: session.displayName,
+    };
+    setActiveConv(conv);
+    loadThread(conv);
+  }
+
+  async function handleSendMessage(e) {
+    e.preventDefault();
+    if (!session?.token || !activeConv) return;
+    const content = messageDraft.trim();
+    if (!content) return;
+
+    try {
+      setSendingMessage(true);
+      setError('');
+      const res = await fetch(`${MESSAGES_API}/services/${activeConv.serviceId}`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          content,
+          clientUsername: activeConv.clientUsername,
+        }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'envoyer le message."));
+        return;
+      }
+      const created = await res.json();
+      setThreadMessages((prev) => [...prev, created]);
+      setMessageDraft('');
+      loadConversations();
+    } catch {
+      setError("Erreur réseau lors de l'envoi du message.");
+    } finally {
+      setSendingMessage(false);
+    }
+  }
+
   useEffect(() => {
     if (route === 'services' || route === 'home') {
       loadServices();
       loadCategories();
+      if (session?.token) {
+        loadUnreadCount();
+      }
     }
   }, [route, session?.token]);
+
+  useEffect(() => {
+    if (route === 'services' && activeTab === 'messages' && session?.token) {
+      loadConversations();
+    }
+  }, [route, activeTab, session?.token]);
+
+  useEffect(() => {
+    if (route !== 'services' || activeTab !== 'messages' || !activeConv || !session?.token) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      loadThread(activeConv, true);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [route, activeTab, activeConv, session?.token]);
 
   useEffect(() => {
     if (route === 'services' && activeTab === 'admin' && isAdmin) {
@@ -1224,6 +1391,16 @@ export default function App() {
               Mes réservations client ({myBookings.length})
             </button>
           )}
+          {session?.token && (
+            <button
+              type="button"
+              className={activeTab === 'messages' ? 'active' : ''}
+              onClick={() => setActiveTab('messages')}
+            >
+              💬 Messagerie
+              {unreadCount > 0 && <span className="unread-pill">{unreadCount}</span>}
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
@@ -1235,7 +1412,147 @@ export default function App() {
           )}
         </div>
 
-        {activeTab === 'admin' && isAdmin ? (
+        {activeTab === 'messages' && session?.token ? (
+          <section className="messages-layout">
+            <aside className="conversations-col">
+              <div className="conv-col-head">
+                <h2>Conversations ({conversations.length})</h2>
+                <button
+                  type="button"
+                  className="conv-refresh-btn"
+                  onClick={() => {
+                    loadConversations();
+                    if (activeConv) loadThread(activeConv);
+                  }}
+                >
+                  ↻
+                </button>
+              </div>
+              {conversations.length === 0 ? (
+                <p className="conv-empty">
+                  Aucune conversation pour le moment. Ouvrez une annonce et cliquez sur « 💬 Contacter le producteur ».
+                </p>
+              ) : (
+                <div className="conv-list">
+                  {conversations.map((c) => {
+                    const selected =
+                      activeConv &&
+                      activeConv.serviceId === c.serviceId &&
+                      activeConv.clientUsername === c.clientUsername;
+                    const iAmPublisher = c.publisherUsername === session.username;
+                    return (
+                      <button
+                        type="button"
+                        key={`${c.serviceId}:${c.clientUsername}`}
+                        className={`conv-item ${selected ? 'selected' : ''}`}
+                        onClick={() => {
+                          setActiveConv(c);
+                          loadThread(c);
+                        }}
+                      >
+                        <div className="conv-item-top">
+                          <strong>{c.serviceTitle}</strong>
+                          {c.unreadCount > 0 && (
+                            <span className="unread-pill">{c.unreadCount}</span>
+                          )}
+                        </div>
+                        <div className="conv-item-party">
+                          {iAmPublisher
+                            ? `Client : ${c.clientDisplayName} (@${c.clientUsername})`
+                            : `Producteur : ${c.publisherDisplayName} (@${c.publisherUsername})`}
+                        </div>
+                        <div className="conv-item-preview">{c.lastMessage}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </aside>
+
+            <div className="thread-col">
+              {!activeConv ? (
+                <div className="thread-empty">
+                  Sélectionnez une conversation à gauche ou cliquez sur « 💬 Contacter le producteur » sur une annonce.
+                </div>
+              ) : (
+                <>
+                  <div className="thread-head">
+                    <div>
+                      <h3>{activeConv.serviceTitle}</h3>
+                      <p>
+                        Producteur : <strong>{activeConv.publisherDisplayName}</strong> (@
+                        {activeConv.publisherUsername}) · Client :{' '}
+                        <strong>{activeConv.clientDisplayName}</strong> (@
+                        {activeConv.clientUsername})
+                      </p>
+                    </div>
+                    <span
+                      className={`status-badge status-${(
+                        activeConv.serviceStatus || 'OPEN'
+                      ).toLowerCase()}`}
+                    >
+                      {STATUS_LABELS[activeConv.serviceStatus] || activeConv.serviceStatus}
+                    </span>
+                  </div>
+
+                  <div className="thread-messages">
+                    {threadLoading ? (
+                      <p className="thread-empty">Chargement des messages...</p>
+                    ) : threadMessages.length === 0 ? (
+                      <p className="thread-empty">
+                        Aucun message encore dans cette transaction. Écrivez votre premier message ci-dessous !
+                      </p>
+                    ) : (
+                      threadMessages.map((msg) => {
+                        const mine = msg.senderUsername === session.username;
+                        const timeStr = new Date(msg.createdAt).toLocaleString('fr-FR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`msg-bubble ${mine ? 'msg-mine' : 'msg-theirs'}`}
+                          >
+                            <div className="msg-meta">
+                              <strong>{mine ? 'Vous' : msg.senderDisplayName}</strong>
+                              <span>{timeStr}</span>
+                            </div>
+                            <div className="msg-body">{msg.content}</div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <form className="thread-form" onSubmit={handleSendMessage}>
+                    <input
+                      type="text"
+                      value={messageDraft}
+                      onChange={(e) => setMessageDraft(e.target.value)}
+                      placeholder={
+                        activeConv.publisherUsername === session.username
+                          ? `Répondre à ${activeConv.clientDisplayName}...`
+                          : `Écrire au producteur ${activeConv.publisherDisplayName}...`
+                      }
+                      maxLength={2000}
+                      disabled={sendingMessage}
+                    />
+                    <button
+                      type="submit"
+                      className="primary-btn"
+                      disabled={sendingMessage || !messageDraft.trim()}
+                    >
+                      {sendingMessage ? 'Envoi...' : 'Envoyer'}
+                    </button>
+                  </form>
+                </>
+              )}
+            </div>
+          </section>
+        ) : activeTab === 'admin' && isAdmin ? (
           <section className="admin-panel">
             <h2>Gestion des utilisateurs et des rôles</h2>
             {adminLoading ? (
@@ -1450,6 +1767,28 @@ export default function App() {
                       </div>
 
                       <div className="service-actions">
+                        {!isPublisher && (!session?.token || canBook) && (
+                          <button
+                            type="button"
+                            className="contact-btn"
+                            disabled={busy}
+                            onClick={() => openMessagingForService(service)}
+                          >
+                            💬 Contacter le producteur
+                          </button>
+                        )}
+
+                        {isPublisher && (
+                          <button
+                            type="button"
+                            className="contact-btn"
+                            disabled={busy}
+                            onClick={() => openMessagingForService(service)}
+                          >
+                            💬 Messages
+                          </button>
+                        )}
+
                         {service.status === 'OPEN' && !isPublisher && (!session?.token || canBook) && (
                           <button
                             type="button"

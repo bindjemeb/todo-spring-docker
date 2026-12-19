@@ -8,6 +8,7 @@ import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.TransactionMessageRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -55,15 +56,18 @@ public class ServiceController {
     private final ServiceListingRepository repository;
     private final ServicePhotoRepository photoRepository;
     private final CategoryRepository categoryRepository;
+    private final TransactionMessageRepository messageRepository;
 
     public ServiceController(
             ServiceListingRepository repository,
             ServicePhotoRepository photoRepository,
-            CategoryRepository categoryRepository
+            CategoryRepository categoryRepository,
+            TransactionMessageRepository messageRepository
     ) {
         this.repository = repository;
         this.photoRepository = photoRepository;
         this.categoryRepository = categoryRepository;
+        this.messageRepository = messageRepository;
     }
 
     public record CreateServiceRequest(
@@ -380,6 +384,7 @@ public class ServiceController {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable ou non autorisée."));
         }
 
+        messageRepository.deleteByServiceListingId(listing.getId());
         photoRepository.deleteByServiceListingId(listing.getId());
         repository.delete(listing);
     }

@@ -7,6 +7,7 @@ import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.TransactionMessageRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -35,15 +36,18 @@ public class AdminController {
     private final AppUserRepository userRepository;
     private final ServiceListingRepository serviceRepository;
     private final ServicePhotoRepository photoRepository;
+    private final TransactionMessageRepository messageRepository;
 
     public AdminController(
             AppUserRepository userRepository,
             ServiceListingRepository serviceRepository,
-            ServicePhotoRepository photoRepository
+            ServicePhotoRepository photoRepository,
+            TransactionMessageRepository messageRepository
     ) {
         this.userRepository = userRepository;
         this.serviceRepository = serviceRepository;
         this.photoRepository = photoRepository;
+        this.messageRepository = messageRepository;
     }
 
     public record UserSummary(Long id, String username, String displayName, String email, String phone, Role role) {
@@ -109,9 +113,13 @@ public class AdminController {
             serviceRepository.save(s);
         }
 
+        // Supprime les messages liés à cet utilisateur ou à ses annonces
+        messageRepository.deleteBySenderOrRecipientOrClient(target, target, target);
+
         // Supprime les photos puis les annonces déposées par cet utilisateur
         List<ServiceListing> ads = serviceRepository.findByPublisherOrderByCreatedAtDesc(target);
         for (ServiceListing ad : ads) {
+            messageRepository.deleteByServiceListingId(ad.getId());
             photoRepository.deleteByServiceListingId(ad.getId());
         }
         serviceRepository.deleteAll(ads);
