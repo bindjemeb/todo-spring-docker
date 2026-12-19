@@ -1,7 +1,9 @@
 package com.example.todo;
 
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.info.Info;
+import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -9,9 +11,15 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @OpenAPIDefinition(
         info = @Info(
                 title = "Todo API",
-                version = "1.0",
-                description = "API REST de gestion de tâches (Spring Boot + PostgreSQL sur Docker)"
+                version = "2.0",
+                description = "API REST de gestion de tâches multi-utilisateurs (Spring Boot + PostgreSQL + JWT)"
         )
+)
+@SecurityScheme(
+        name = "bearerAuth",
+        type = SecuritySchemeType.HTTP,
+        scheme = "bearer",
+        bearerFormat = "JWT"
 )
 public class TodoApplication {
 
