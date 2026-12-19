@@ -487,20 +487,6 @@ export default function App() {
             ) : (
               <>
                 <a
-                  href="/connexion"
-                  className="cta-primary"
-                  onClick={(e) => handleNavClick(e, 'login')}
-                >
-                  Se connecter →
-                </a>
-                <a
-                  href="/inscription"
-                  className="cta-secondary"
-                  onClick={(e) => handleNavClick(e, 'register')}
-                >
-                  Créer un compte
-                </a>
-                <a
                   href="/services"
                   className="cta-secondary"
                   onClick={(e) => handleNavClick(e, 'services')}
