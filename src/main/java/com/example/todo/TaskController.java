@@ -22,7 +22,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/tasks")
 @CrossOrigin(origins = {"http://localhost:3000", "http://localhost:5173"})
-@Tag(name = "Tasks", description = "Opérations de gestion des tâches!!")
+@Tag(name = "Tasks", description = "Opérations de gestion des tâches")
 public class TaskController {
 
     private final TaskRepository repository;
