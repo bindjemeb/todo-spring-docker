@@ -1,75 +1,43 @@
-# Todo Spring Boot + PostgreSQL (Docker Desktop)
+# Services Hub — Spring Boot + React + PostgreSQL (Docker Desktop)
 
-Application d'exemple **Spring Boot 3 (Java 21)** connectée à **PostgreSQL 16** via **Docker Compose**.
+Plateforme de mise en relation de **services entre déposeurs d'annonces et clients**, construite avec **Spring Boot 3 (Java 21)**, **React (Vite + Nginx)** et **PostgreSQL 16** sur **Docker Compose**.
 
 ## Démarrer le projet
 
 Assurez-vous que **Docker Desktop** est lancé, puis exécutez dans ce dossier :
 
 ```powershell
-docker compose up --build
+docker compose up -d --build --force-recreate
 ```
 
-L'API est disponible sur `http://localhost:8080/api/tasks`.
+## Accès
 
-## Frontend React (conteneur séparé)
-
-L'interface web React (servie par Nginx dans le conteneur `todo-frontend`) est disponible sur :
-- **Application React** : `http://localhost:3000`
-
-Nginx redirige automatiquement les appels `/api/*` vers le conteneur Spring Boot (`app:8080`).
-
-## Documentation Swagger / OpenAPI
-
-Une fois les conteneurs démarrés :
+- **Page de présentation & Catalogue React** : `http://localhost:3000`
+- **Page de connexion** : `http://localhost:3000/connexion`
 - **Interface Swagger UI** : `http://localhost:8080/swagger-ui.html`
-- **Spécification OpenAPI (JSON)** : `http://localhost:8080/v3/api-docs`
-- **Spécification OpenAPI (YAML)** : `http://localhost:8080/v3/api-docs.yaml`
+- **API Services** : `http://localhost:8080/api/services`
 
-## Espace utilisateur & Authentification JWT
+## Parcours Déposeur d'annonce ↔ Client
 
-Chaque utilisateur peut créer un compte et se connecter pour gérer uniquement ses propres tâches :
-- `POST /api/auth/register` — Inscription (`{"username":"alice","displayName":"Alice","password":"secret"}`)
-- `POST /api/auth/login` — Connexion (retourne un `token` JWT)
-- `GET /api/auth/me` — Profil de l'utilisateur connecté
-- `GET /api/health` — Vérification de santé publique
+1. **Déposeur d'annonce** : se connecte et publie une annonce (`POST /api/services`) avec titre, catégorie, tarif, ville et description → statut `OPEN` (*Disponible*).
+2. **Client** : parcourt le catalogue (`GET /api/services`) et réserve un service (`POST /api/services/{id}/book`) → statut `RESERVED` (*Réservé*).
+3. **Suivi** : le client ou le déposeur peut annuler la réservation (`POST /api/services/{id}/cancel` → retour `OPEN`) ou clôturer la prestation (`POST /api/services/{id}/complete` → `COMPLETED`).
+4. **Suppression** : seul le déposeur peut supprimer son annonce (`DELETE /api/services/{id}`).
 
-Dans **Swagger UI** (`http://localhost:8080/swagger-ui.html`), appelez `/api/auth/register` ou `/api/auth/login`, copiez le `token`, puis cliquez sur **Authorize** et collez-le.
+## Endpoints principaux
 
-## Tester l'API (PowerShell)
-
-S'inscrire et récupérer un token :
-```powershell
-$auth = Invoke-RestMethod -Uri http://localhost:8080/api/auth/register `
-  -Method Post `
-  -ContentType "application/json" `
-  -Body '{"username":"alice","displayName":"Alice","password":"secret"}'
-$headers = @{ Authorization = "Bearer $($auth.token)" }
-```
-
-Créer une tâche :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks `
-  -Method Post `
-  -Headers $headers `
-  -ContentType "application/json" `
-  -Body '{"title": "Tester Spring Boot avec Docker"}'
-```
-
-Lister mes tâches :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks -Headers $headers
-```
-
-Basculer le statut d'une tâche (remplacez `1` par l'ID) :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks/1/toggle -Method Patch -Headers $headers
-```
-
-Supprimer une tâche :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks/1 -Method Delete -Headers $headers
-```
+- `POST /api/auth/register` — Inscription
+- `POST /api/auth/login` — Connexion (retourne un token JWT)
+- `GET /api/auth/me` — Profil connecté
+- `GET /api/services` — Catalogue public des annonces
+- `GET /api/services/my-announcements` — Mes annonces déposées (authentifié)
+- `GET /api/services/my-bookings` — Mes réservations client (authentifié)
+- `POST /api/services` — Déposer une annonce
+- `POST /api/services/{id}/book` — Réserver un service (Client)
+- `POST /api/services/{id}/cancel` — Annuler une réservation
+- `POST /api/services/{id}/complete` — Marquer un service terminé
+- `DELETE /api/services/{id}` — Supprimer son annonce
+- `GET /api/health` — Vérification de santé
 
 ## Arrêter le projet
 

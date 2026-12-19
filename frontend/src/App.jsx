@@ -1,8 +1,24 @@
 import { useEffect, useState } from 'react';
 
-const TASKS_API = '/api/tasks';
+const SERVICES_API = '/api/services';
 const AUTH_API = '/api/auth';
 const STORAGE_KEY = 'todo_auth_session';
+
+const CATEGORIES = [
+  'Bricolage',
+  'Informatique',
+  'Cours & Soutien',
+  'Jardinage',
+  'Transport',
+  'Ménage',
+  'Autre',
+];
+
+const STATUS_LABELS = {
+  OPEN: 'Disponible',
+  RESERVED: 'Réservé',
+  COMPLETED: 'Terminé',
+};
 
 function loadStoredSession() {
   try {
@@ -16,7 +32,7 @@ function loadStoredSession() {
 function getRouteFromPath(pathname) {
   if (pathname === '/connexion') return 'login';
   if (pathname === '/inscription') return 'register';
-  if (pathname === '/taches') return 'tasks';
+  if (pathname === '/services' || pathname === '/taches') return 'services';
   return 'home';
 }
 
@@ -24,25 +40,38 @@ export default function App() {
   const [session, setSession] = useState(loadStoredSession);
   const [route, setRoute] = useState(() => getRouteFromPath(window.location.pathname));
 
+  // Auth form state
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  const [tasks, setTasks] = useState([]);
-  const [title, setTitle] = useState('');
-  const [filter, setFilter] = useState('all');
+  // Services state
+  const [services, setServices] = useState([]);
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'announcements' | 'bookings'
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [actionId, setActionId] = useState(null);
+
+  // Publish form state
+  const [showForm, setShowForm] = useState(false);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [price, setPrice] = useState('');
+  const [location, setLocation] = useState('');
+  const [description, setDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   function navigate(nextRoute) {
     const pathMap = {
       home: '/',
       login: '/connexion',
       register: '/inscription',
-      tasks: '/taches',
+      services: '/services',
     };
     const nextPath = pathMap[nextRoute] || '/';
     if (window.location.pathname !== nextPath) {
@@ -71,18 +100,16 @@ export default function App() {
 
   function handleLogout() {
     saveSession(null);
-    setTasks([]);
-    setTitle('');
+    setActiveTab('all');
+    setShowForm(false);
     setError('');
-    setFilter('all');
     navigate('home');
   }
 
   function authHeaders(extra = {}) {
-    return {
-      Authorization: `Bearer ${session?.token}`,
-      ...extra,
-    };
+    return session?.token
+      ? { Authorization: `Bearer ${session.token}`, ...extra }
+      : { ...extra };
   }
 
   async function extractErrorMessage(res, fallback) {
@@ -95,34 +122,26 @@ export default function App() {
     return fallback;
   }
 
-  async function loadTasks() {
-    if (!session?.token) return;
+  async function loadServices() {
     try {
       setLoading(true);
       setError('');
-      const res = await fetch(TASKS_API, { headers: authHeaders() });
-      if (res.status === 401) {
-        saveSession(null);
-        setTasks([]);
-        navigate('login');
-        setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
-        return;
-      }
+      const res = await fetch(SERVICES_API, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
       const data = await res.json();
-      setTasks(data);
+      setServices(data);
     } catch {
-      setError("Impossible de charger vos tâches depuis l'API Spring Boot.");
+      setError("Impossible de charger les annonces depuis l'API Spring Boot.");
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (session?.token && route === 'tasks') {
-      loadTasks();
+    if (route === 'services') {
+      loadServices();
     }
-  }, [session?.token, route]);
+  }, [route, session?.token]);
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
@@ -162,7 +181,7 @@ export default function App() {
       setUsername('');
       setDisplayName('');
       setPassword('');
-      navigate('tasks');
+      navigate('services');
     } catch {
       setAuthError("Impossible de contacter l'API d'authentification.");
     } finally {
@@ -170,18 +189,30 @@ export default function App() {
     }
   }
 
-  async function handleAdd(e) {
+  async function handlePublish(e) {
     e.preventDefault();
-    const trimmed = title.trim();
-    if (!trimmed) return;
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length < 3) return;
 
     try {
       setSubmitting(true);
       setError('');
-      const res = await fetch(TASKS_API, {
+      const payload = {
+        title: trimmedTitle,
+        category,
+        price: price === '' ? null : Number(price),
+        location: location.trim(),
+        description: description.trim(),
+      };
+      const res = await fetch(SERVICES_API, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ title: trimmed, completed: false }),
+        body: JSON.stringify(payload),
       });
       if (res.status === 401) {
         saveSession(null);
@@ -189,53 +220,57 @@ export default function App() {
         setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
         return;
       }
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de publier l'annonce."));
+        return;
+      }
       const created = await res.json();
-      setTasks((prev) => [...prev, created]);
+      setServices((prev) => [created, ...prev]);
       setTitle('');
+      setPrice('');
+      setLocation('');
+      setDescription('');
+      setShowForm(false);
     } catch {
-      setError("Impossible d'ajouter la tâche.");
+      setError("Impossible de publier l'annonce.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleToggle(id) {
-    try {
-      setError('');
-      const res = await fetch(`${TASKS_API}/${id}/toggle`, {
-        method: 'PATCH',
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
-        saveSession(null);
-        navigate('login');
-        return;
-      }
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
-      const updated = await res.json();
-      setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    } catch {
-      setError('Impossible de mettre à jour le statut de la tâche.');
+  async function handleServiceAction(id, action, method = 'POST') {
+    if (!session?.token) {
+      navigate('login');
+      return;
     }
-  }
-
-  async function handleDelete(id) {
     try {
+      setActionId(id);
       setError('');
-      const res = await fetch(`${TASKS_API}/${id}`, {
-        method: 'DELETE',
+      const url = action ? `${SERVICES_API}/${id}/${action}` : `${SERVICES_API}/${id}`;
+      const res = await fetch(url, {
+        method,
         headers: authHeaders(),
       });
       if (res.status === 401) {
         saveSession(null);
         navigate('login');
+        setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
         return;
       }
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
-      setTasks((prev) => prev.filter((t) => t.id !== id));
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "L'opération a échoué."));
+        return;
+      }
+      if (method === 'DELETE') {
+        setServices((prev) => prev.filter((s) => s.id !== id));
+      } else {
+        const updated = await res.json();
+        setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      }
     } catch {
-      setError('Impossible de supprimer la tâche.');
+      setError("Erreur réseau lors de l'action sur le service.");
+    } finally {
+      setActionId(null);
     }
   }
 
@@ -249,15 +284,18 @@ export default function App() {
     return (
       <div className="landing-page">
         <nav className="navbar">
-          <a
-            href="/"
-            className="brand"
-            onClick={(e) => handleNavClick(e, 'home')}
-          >
+          <a href="/" className="brand" onClick={(e) => handleNavClick(e, 'home')}>
             <span className="brand-dot" />
-            Mes Tâches
+            Services Hub
           </a>
           <div className="nav-links">
+            <a
+              href="/services"
+              className="nav-link"
+              onClick={(e) => handleNavClick(e, 'services')}
+            >
+              Annonces
+            </a>
             <a
               href="http://localhost:8080/swagger-ui.html"
               className="nav-link"
@@ -269,9 +307,9 @@ export default function App() {
             {session?.token ? (
               <>
                 <a
-                  href="/taches"
+                  href="/services"
                   className="nav-btn-primary"
-                  onClick={(e) => handleNavClick(e, 'tasks')}
+                  onClick={(e) => handleNavClick(e, 'services')}
                 >
                   Mon espace ({session.displayName})
                 </a>
@@ -301,20 +339,21 @@ export default function App() {
         </nav>
 
         <section className="hero">
-          <span className="hero-badge">Spring Boot 3 • React • PostgreSQL • Docker</span>
-          <h1>Organisez vos tâches simplement, dans votre espace personnel.</h1>
+          <span className="hero-badge">Déposeurs d&apos;annonces ↔ Clients • Spring Boot + React + Docker</span>
+          <h1>Proposez vos services ou réservez ceux dont vous avez besoin.</h1>
           <p className="hero-text">
-            Créez votre compte en quelques secondes, suivez l&apos;avancement de vos tâches au quotidien
-            et retrouvez vos données en toute sécurité grâce à une authentification JWT dédiée.
+            Publiez une annonce en tant que <strong>déposeur d&apos;annonce</strong> (bricolage,
+            informatique, cours, transport…) ou parcourez le catalogue pour réserver un service
+            en tant que <strong>client</strong> et suivre son avancement jusqu&apos;à la réalisation.
           </p>
           <div className="hero-actions">
             {session?.token ? (
               <a
-                href="/taches"
+                href="/services"
                 className="cta-primary"
-                onClick={(e) => handleNavClick(e, 'tasks')}
+                onClick={(e) => handleNavClick(e, 'services')}
               >
-                Accéder à mes tâches →
+                Accéder aux services →
               </a>
             ) : (
               <>
@@ -332,6 +371,13 @@ export default function App() {
                 >
                   Créer un compte
                 </a>
+                <a
+                  href="/services"
+                  className="cta-secondary"
+                  onClick={(e) => handleNavClick(e, 'services')}
+                >
+                  Parcourir les annonces
+                </a>
               </>
             )}
           </div>
@@ -339,42 +385,41 @@ export default function App() {
 
         <section className="features">
           <article className="feature-card">
+            <div className="feature-icon">📢</div>
+            <h3>Espace Déposeur d&apos;annonce</h3>
+            <p>
+              Déposez vos services avec catégorie, tarif, ville et description, puis suivez
+              en un coup d&apos;œil quel client a réservé votre annonce.
+            </p>
+          </article>
+          <article className="feature-card">
+            <div className="feature-icon">🤝</div>
+            <h3>Espace Client</h3>
+            <p>
+              Recherchez parmi les annonces disponibles, réservez en un clic, annulez si besoin
+              et validez le service une fois réalisé.
+            </p>
+          </article>
+          <article className="feature-card">
             <div className="feature-icon">🔒</div>
-            <h3>Espace privé sécurisé</h3>
+            <h3>Comptes sécurisés & API Swagger</h3>
             <p>
-              Chaque utilisateur dispose de son propre compte avec mot de passe chiffré (BCrypt)
-              et session JWT : vos tâches restent strictement privées.
-            </p>
-          </article>
-          <article className="feature-card">
-            <div className="feature-icon">✅</div>
-            <h3>Suivi clair et rapide</h3>
-            <p>
-              Ajoutez vos tâches, filtrez par statut (Toutes, En cours, Terminées), cochez ce qui
-              est fait et supprimez en un clic.
-            </p>
-          </article>
-          <article className="feature-card">
-            <div className="feature-icon">🐳</div>
-            <h3>Architecture conteneurisée</h3>
-            <p>
-              Frontend React servi par Nginx, API REST Spring Boot documentée par Swagger et base
-              PostgreSQL persistante orchestrés sur Docker.
+              Authentification JWT, mots de passe chiffrés (BCrypt), base PostgreSQL persistante
+              et API REST complète documentée dans Swagger UI.
             </p>
           </article>
         </section>
 
         <footer className="footer">
-          <span>Mes Tâches — Application de démonstration Full-Stack Docker</span>
+          <span>Services Hub — Mise en relation Déposeur d&apos;annonce &amp; Client</span>
           <div className="footer-links">
             <a href="/connexion" onClick={(e) => handleNavClick(e, 'login')}>
               Page de connexion
             </a>
-            <a
-              href="http://localhost:8080/swagger-ui.html"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href="/services" onClick={(e) => handleNavClick(e, 'services')}>
+              Catalogue des services
+            </a>
+            <a href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noreferrer">
               Documentation Swagger
             </a>
           </div>
@@ -383,25 +428,21 @@ export default function App() {
     );
   }
 
-  // 2. Page Connexion / Inscription (ou redirection si /taches sans session)
-  if (!session?.token || route === 'login' || route === 'register') {
+  // 2. Page Connexion / Inscription
+  if (route === 'login' || route === 'register') {
     const authMode = route === 'register' ? 'register' : 'login';
 
     return (
       <div className="page">
         <main className="card auth-card">
-          <a
-            href="/"
-            className="back-link"
-            onClick={(e) => handleNavClick(e, 'home')}
-          >
+          <a href="/" className="back-link" onClick={(e) => handleNavClick(e, 'home')}>
             ← Retour à la présentation
           </a>
 
           <header className="header">
             <div>
               <h1>Espace Utilisateur</h1>
-              <p className="subtitle">Connectez-vous pour gérer vos tâches personnelles</p>
+              <p className="subtitle">Connectez-vous pour déposer une annonce ou réserver un service</p>
             </div>
             <a
               className="swagger-link"
@@ -487,33 +528,49 @@ export default function App() {
     );
   }
 
-  // 3. Espace personnel des tâches (/taches)
-  const completedCount = tasks.filter((t) => t.completed).length;
-  const activeCount = tasks.length - completedCount;
+  // 3. Plateforme de Services (/services)
+  const myUsername = session?.username;
+  const openCount = services.filter((s) => s.status === 'OPEN').length;
+  const myAnnouncements = services.filter((s) => myUsername && s.publisherUsername === myUsername);
+  const myBookings = services.filter((s) => myUsername && s.clientUsername === myUsername);
 
-  const visibleTasks = tasks.filter((t) => {
-    if (filter === 'active') return !t.completed;
-    if (filter === 'completed') return t.completed;
+  const tabBaseList =
+    activeTab === 'announcements'
+      ? myAnnouncements
+      : activeTab === 'bookings'
+      ? myBookings
+      : services;
+
+  const query = search.trim().toLowerCase();
+  const visibleServices = tabBaseList.filter((s) => {
+    if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
+    if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
+    if (query) {
+      const hay = `${s.title} ${s.description || ''} ${s.location || ''} ${s.category} ${s.publisherDisplayName}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
     return true;
   });
 
   return (
     <div className="page">
-      <main className="card">
+      <main className="card wide-card">
         <header className="header">
           <div>
-            <h1>Mes Tâches</h1>
+            <h1>Services Hub</h1>
             <p className="subtitle">
-              Connecté en tant que <strong>{session.displayName}</strong>{' '}
-              <span className="user-badge">@{session.username}</span>
+              {session?.token ? (
+                <>
+                  Connecté en tant que <strong>{session.displayName}</strong>{' '}
+                  <span className="user-badge">@{session.username}</span>
+                </>
+              ) : (
+                'Parcourez les annonces — connectez-vous pour déposer ou réserver un service'
+              )}
             </p>
           </div>
           <div className="header-actions">
-            <a
-              href="/"
-              className="secondary-link"
-              onClick={(e) => handleNavClick(e, 'home')}
-            >
+            <a href="/" className="secondary-link" onClick={(e) => handleNavClick(e, 'home')}>
               Accueil
             </a>
             <a
@@ -524,92 +581,285 @@ export default function App() {
             >
               Swagger API ↗
             </a>
-            <button type="button" className="logout-btn" onClick={handleLogout}>
-              Déconnexion
-            </button>
+            {session?.token ? (
+              <>
+                <button
+                  type="button"
+                  className="publish-toggle-btn"
+                  onClick={() => setShowForm((v) => !v)}
+                >
+                  {showForm ? 'Fermer le formulaire' : '+ Déposer une annonce'}
+                </button>
+                <button type="button" className="logout-btn" onClick={handleLogout}>
+                  Déconnexion
+                </button>
+              </>
+            ) : (
+              <a
+                href="/connexion"
+                className="publish-toggle-btn"
+                onClick={(e) => handleNavClick(e, 'login')}
+              >
+                Se connecter
+              </a>
+            )}
           </div>
         </header>
 
-        <form className="task-form" onSubmit={handleAdd}>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Ajouter une nouvelle tâche..."
-            disabled={submitting}
-          />
-          <button type="submit" disabled={submitting || !title.trim()}>
-            {submitting ? 'Ajout...' : 'Ajouter'}
-          </button>
-        </form>
+        {showForm && session?.token && (
+          <form className="publish-form" onSubmit={handlePublish}>
+            <h2>Déposer une nouvelle annonce de service</h2>
+            <div className="publish-grid">
+              <label className="field">
+                <span>Titre du service *</span>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="ex. Dépannage informatique à domicile"
+                  required
+                  minLength={3}
+                  disabled={submitting}
+                />
+              </label>
+
+              <label className="field">
+                <span>Catégorie</span>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  disabled={submitting}
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span>Tarif (€)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="ex. 40 (optionnel)"
+                  disabled={submitting}
+                />
+              </label>
+
+              <label className="field">
+                <span>Ville / Zone</span>
+                <input
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="ex. Paris / À distance"
+                  disabled={submitting}
+                />
+              </label>
+            </div>
+
+            <label className="field">
+              <span>Description</span>
+              <textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Décrivez votre prestation, vos disponibilités..."
+                disabled={submitting}
+              />
+            </label>
+
+            <div className="publish-actions">
+              <button
+                type="button"
+                className="logout-btn"
+                onClick={() => setShowForm(false)}
+                disabled={submitting}
+              >
+                Annuler
+              </button>
+              <button type="submit" className="primary-btn" disabled={submitting || title.trim().length < 3}>
+                {submitting ? 'Publication...' : "Publier l'annonce"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {error && (
           <div className="alert">
             <span>{error}</span>
-            <button type="button" className="retry-btn" onClick={loadTasks}>
-              Réessayer
+            <button type="button" className="retry-btn" onClick={loadServices}>
+              Actualiser
             </button>
           </div>
         )}
 
-        <div className="toolbar">
-          <div className="stats">
-            <span>Total : <strong>{tasks.length}</strong></span>
-            <span>En cours : <strong>{activeCount}</strong></span>
-            <span>Terminées : <strong>{completedCount}</strong></span>
-          </div>
-          <div className="filters">
-            <button
-              type="button"
-              className={filter === 'all' ? 'active' : ''}
-              onClick={() => setFilter('all')}
-            >
-              Toutes
-            </button>
-            <button
-              type="button"
-              className={filter === 'active' ? 'active' : ''}
-              onClick={() => setFilter('active')}
-            >
-              En cours
-            </button>
-            <button
-              type="button"
-              className={filter === 'completed' ? 'active' : ''}
-              onClick={() => setFilter('completed')}
-            >
-              Terminées
-            </button>
-          </div>
+        <div className="view-tabs">
+          <button
+            type="button"
+            className={activeTab === 'all' ? 'active' : ''}
+            onClick={() => setActiveTab('all')}
+          >
+            Catalogue ({services.length}) · <strong>{openCount} dispo</strong>
+          </button>
+          {session?.token && (
+            <>
+              <button
+                type="button"
+                className={activeTab === 'announcements' ? 'active' : ''}
+                onClick={() => setActiveTab('announcements')}
+              >
+                Mes annonces déposées ({myAnnouncements.length})
+              </button>
+              <button
+                type="button"
+                className={activeTab === 'bookings' ? 'active' : ''}
+                onClick={() => setActiveTab('bookings')}
+              >
+                Mes réservations client ({myBookings.length})
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="filter-bar">
+          <input
+            type="text"
+            className="search-input"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Rechercher un service, une ville, un déposeur..."
+          />
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="ALL">Toutes catégories</option>
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="ALL">Tous statuts</option>
+            <option value="OPEN">Disponible</option>
+            <option value="RESERVED">Réservé</option>
+            <option value="COMPLETED">Terminé</option>
+          </select>
         </div>
 
         {loading ? (
-          <p className="empty">Chargement de vos tâches...</p>
-        ) : visibleTasks.length === 0 ? (
-          <p className="empty">Aucune tâche dans votre espace pour le moment.</p>
+          <p className="empty">Chargement des annonces...</p>
+        ) : visibleServices.length === 0 ? (
+          <p className="empty">
+            {activeTab === 'announcements'
+              ? "Vous n'avez encore déposé aucune annonce. Cliquez sur « + Déposer une annonce »."
+              : activeTab === 'bookings'
+              ? "Vous n'avez encore réservé aucun service dans le catalogue."
+              : 'Aucune annonce ne correspond à vos critères.'}
+          </p>
         ) : (
-          <ul className="task-list">
-            {visibleTasks.map((task) => (
-              <li key={task.id} className={`task-item ${task.completed ? 'completed' : ''}`}>
-                <label className="task-label">
-                  <input
-                    type="checkbox"
-                    checked={task.completed}
-                    onChange={() => handleToggle(task.id)}
-                  />
-                  <span className="task-title">{task.title}</span>
-                </label>
-                <button
-                  type="button"
-                  className="delete-btn"
-                  onClick={() => handleDelete(task.id)}
-                  title="Supprimer cette tâche"
-                >
-                  Supprimer
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="service-list">
+            {visibleServices.map((service) => {
+              const isPublisher = myUsername && service.publisherUsername === myUsername;
+              const isClient = myUsername && service.clientUsername === myUsername;
+              const busy = actionId === service.id;
+
+              return (
+                <article key={service.id} className={`service-card status-${service.status.toLowerCase()}`}>
+                  <div className="service-top">
+                    <div className="service-meta">
+                      <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                        {STATUS_LABELS[service.status] || service.status}
+                      </span>
+                      <span className="category-badge">{service.category}</span>
+                      {service.location && <span className="location-badge">📍 {service.location}</span>}
+                    </div>
+                    <div className="service-price">
+                      {service.price !== null && service.price !== undefined
+                        ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
+                        : 'Prix à convenir'}
+                    </div>
+                  </div>
+
+                  <h3 className="service-title">{service.title}</h3>
+                  {service.description && <p className="service-desc">{service.description}</p>}
+
+                  <div className="service-parties">
+                    <div className="party">
+                      <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
+                      <strong>{service.publisherDisplayName}</strong>{' '}
+                      <span className="party-handle">@{service.publisherUsername}</span>
+                      {isPublisher && <span className="me-pill">Vous</span>}
+                    </div>
+                    {service.clientUsername && (
+                      <div className="party">
+                        <span className="party-label">Client :</span>{' '}
+                        <strong>{service.clientDisplayName}</strong>{' '}
+                        <span className="party-handle">@{service.clientUsername}</span>
+                        {isClient && <span className="me-pill client-pill">Vous</span>}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="service-actions">
+                    {service.status === 'OPEN' && !isPublisher && (
+                      <button
+                        type="button"
+                        className="book-btn"
+                        disabled={busy}
+                        onClick={() => handleServiceAction(service.id, 'book')}
+                      >
+                        {session?.token
+                          ? busy
+                            ? 'Réservation...'
+                            : 'Réserver ce service (Client)'
+                          : 'Se connecter pour réserver'}
+                      </button>
+                    )}
+
+                    {service.status === 'RESERVED' && (isPublisher || isClient) && (
+                      <>
+                        <button
+                          type="button"
+                          className="complete-btn"
+                          disabled={busy}
+                          onClick={() => handleServiceAction(service.id, 'complete')}
+                        >
+                          ✓ Marquer terminé
+                        </button>
+                        <button
+                          type="button"
+                          className="cancel-btn"
+                          disabled={busy}
+                          onClick={() => handleServiceAction(service.id, 'cancel')}
+                        >
+                          Annuler la réservation
+                        </button>
+                      </>
+                    )}
+
+                    {isPublisher && (
+                      <button
+                        type="button"
+                        className="delete-btn"
+                        disabled={busy}
+                        onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                      >
+                        Supprimer l&apos;annonce
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </main>
     </div>
