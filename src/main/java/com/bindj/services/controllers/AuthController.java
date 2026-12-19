@@ -1,0 +1,143 @@
+package com.bindj.services.controllers;
+
+import com.bindj.services.entities.AppUser;
+import com.bindj.services.enums.Role;
+import com.bindj.services.repositories.AppUserRepository;
+import com.bindj.services.security.JwtService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.regex.Pattern;
+
+@RestController
+@RequestMapping("/api/auth")
+@Tag(name = "Authentification", description = "Inscription (Client / Déposeur d'annonce), connexion et profil")
+public class AuthController {
+
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^\\+?[0-9]{8,15}$");
+
+    private final AppUserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+
+    public AuthController(
+            AppUserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService
+    ) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+    }
+
+    public record RegisterRequest(
+            String username,
+            String email,
+            String phone,
+            String password,
+            String displayName,
+            Role role
+    ) {}
+
+    public record LoginRequest(String username, String password) {}
+
+    public record AuthResponse(
+            String token,
+            String username,
+            String displayName,
+            String email,
+            String phone,
+            Role role
+    ) {}
+
+    public record UserProfile(
+            String username,
+            String displayName,
+            String email,
+            String phone,
+            Role role
+    ) {}
+
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Créer un compte Client ou Déposeur d'annonce (email et téléphone uniques)")
+    public AuthResponse register(@RequestBody RegisterRequest req) {
+        String username = req.username() == null ? "" : req.username().trim().toLowerCase();
+        String email = req.email() == null ? "" : req.email().trim().toLowerCase();
+        String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+        String password = req.password() == null ? "" : req.password();
+        String displayName = (req.displayName() == null || req.displayName().isBlank())
+                ? username
+                : req.displayName().trim();
+        Role requestedRole = req.role() == null ? Role.CLIENT : req.role();
+
+        if (requestedRole == Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Impossible de s'inscrire directement avec le rôle ADMIN.");
+        }
+        if (username.length() < 3) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nom d'utilisateur doit contenir au moins 3 caractères.");
+        }
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir une adresse email valide.");
+        }
+        if (!PHONE_PATTERN.matcher(phone).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir un numéro de téléphone valide (8 à 15 chiffres).");
+        }
+        if (password.length() < 4) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le mot de passe doit contenir au moins 4 caractères.");
+        }
+        if (userRepository.existsByUsernameIgnoreCase(username)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce nom d'utilisateur est déjà pris.");
+        }
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cette adresse email est déjà utilisée par un autre compte.");
+        }
+        if (userRepository.existsByPhone(phone)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce numéro de téléphone est déjà utilisé par un autre compte.");
+        }
+
+        AppUser user = new AppUser(username, displayName, email, phone, passwordEncoder.encode(password), requestedRole);
+        userRepository.save(user);
+
+        String token = jwtService.generateToken(user.getUsername(), user.getRole());
+        return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+
+    @PostMapping("/login")
+    @Operation(summary = "Se connecter par nom d'utilisateur ou email et obtenir un token JWT")
+    public AuthResponse login(@RequestBody LoginRequest req) {
+        String identifier = req.username() == null ? "" : req.username().trim().toLowerCase();
+        String password = req.password() == null ? "" : req.password();
+
+        AppUser user = userRepository.findByUsernameIgnoreCase(identifier)
+                .or(() -> userRepository.findByEmailIgnoreCase(identifier))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Identifiant ou mot de passe incorrect."));
+
+        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Identifiant ou mot de passe incorrect.");
+        }
+
+        String token = jwtService.generateToken(user.getUsername(), user.getRole());
+        return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+
+    @GetMapping("/me")
+    @Operation(summary = "Récupérer le profil et le rôle de l'utilisateur connecté")
+    @SecurityRequirement(name = "bearerAuth")
+    public UserProfile me(Authentication authentication) {
+        AppUser user = (AppUser) authentication.getPrincipal();
+        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+}

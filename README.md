@@ -1,75 +1,48 @@
-# Todo Spring Boot + PostgreSQL (Docker Desktop)
+# Services Hub — Spring Boot + React + PostgreSQL (Docker Desktop)
 
-Application d'exemple **Spring Boot 3 (Java 21)** connectée à **PostgreSQL 16** via **Docker Compose**.
+Plateforme de mise en relation de **services entre déposeurs d'annonces et clients** avec gestion des rôles (**`ADMIN`**, **`PUBLISHER`**, **`CLIENT`**), construite avec **Spring Boot 3 (Java 21)**, **React (Vite + Nginx)** et **PostgreSQL 16** sur **Docker Compose**.
 
 ## Démarrer le projet
 
 Assurez-vous que **Docker Desktop** est lancé, puis exécutez dans ce dossier :
 
 ```powershell
-docker compose up --build
+docker compose up -d --build --force-recreate
 ```
 
-L'API est disponible sur `http://localhost:8080/api/tasks`.
+## Accès
 
-## Frontend React (conteneur séparé)
-
-L'interface web React (servie par Nginx dans le conteneur `todo-frontend`) est disponible sur :
-- **Application React** : `http://localhost:3000`
-
-Nginx redirige automatiquement les appels `/api/*` vers le conteneur Spring Boot (`app:8080`).
-
-## Documentation Swagger / OpenAPI
-
-Une fois les conteneurs démarrés :
+- **Page de présentation & Catalogue React** : `http://localhost:3000`
+- **Page de connexion** : `http://localhost:3000/connexion`
 - **Interface Swagger UI** : `http://localhost:8080/swagger-ui.html`
-- **Spécification OpenAPI (JSON)** : `http://localhost:8080/v3/api-docs`
-- **Spécification OpenAPI (YAML)** : `http://localhost:8080/v3/api-docs.yaml`
+- **API Services** : `http://localhost:8080/api/services`
 
-## Espace utilisateur & Authentification JWT
+## Rôles et permissions
 
-Chaque utilisateur peut créer un compte et se connecter pour gérer uniquement ses propres tâches :
-- `POST /api/auth/register` — Inscription (`{"username":"alice","displayName":"Alice","password":"secret"}`)
-- `POST /api/auth/login` — Connexion (retourne un `token` JWT)
-- `GET /api/auth/me` — Profil de l'utilisateur connecté
-- `GET /api/health` — Vérification de santé publique
+- **`ADMIN`** *(Administrateur)* — Compte créé automatiquement au démarrage : **`admin` / `admin123`** *(configurable via `APP_ADMIN_USERNAME` et `APP_ADMIN_PASSWORD`)*.
+  - Accès complet : modération (suppression/clôture de toute annonce) + panneau **Administration** pour lister les comptes, changer les rôles ou supprimer un utilisateur.
+- **`PUBLISHER`** *(Déposeur d'annonce)* — Choisi lors de l'inscription.
+  - Peut déposer des annonces (`POST /api/services`), suivre **Mes annonces déposées**, annuler/clôturer ses prestations réservées et supprimer ses propres annonces.
+- **`CLIENT`** *(Client)* — Choisi lors de l'inscription.
+  - Peut parcourir le catalogue, réserver des services (`POST /api/services/{id}/book`), suivre **Mes réservations client**, annuler ou marquer terminé ses réservations.
 
-Dans **Swagger UI** (`http://localhost:8080/swagger-ui.html`), appelez `/api/auth/register` ou `/api/auth/login`, copiez le `token`, puis cliquez sur **Authorize** et collez-le.
+## Endpoints principaux
 
-## Tester l'API (PowerShell)
-
-S'inscrire et récupérer un token :
-```powershell
-$auth = Invoke-RestMethod -Uri http://localhost:8080/api/auth/register `
-  -Method Post `
-  -ContentType "application/json" `
-  -Body '{"username":"alice","displayName":"Alice","password":"secret"}'
-$headers = @{ Authorization = "Bearer $($auth.token)" }
-```
-
-Créer une tâche :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks `
-  -Method Post `
-  -Headers $headers `
-  -ContentType "application/json" `
-  -Body '{"title": "Tester Spring Boot avec Docker"}'
-```
-
-Lister mes tâches :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks -Headers $headers
-```
-
-Basculer le statut d'une tâche (remplacez `1` par l'ID) :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks/1/toggle -Method Patch -Headers $headers
-```
-
-Supprimer une tâche :
-```powershell
-Invoke-RestMethod -Uri http://localhost:8080/api/tasks/1 -Method Delete -Headers $headers
-```
+- `POST /api/auth/register` — Inscription (`role`: `CLIENT` ou `PUBLISHER`)
+- `POST /api/auth/login` — Connexion (retourne un token JWT + rôle)
+- `GET /api/auth/me` — Profil et rôle connectés
+- `GET /api/services` — Catalogue public des annonces
+- `GET /api/services/my-announcements` — Mes annonces déposées (`PUBLISHER`, `ADMIN`)
+- `GET /api/services/my-bookings` — Mes réservations client (`CLIENT`, `ADMIN`)
+- `POST /api/services` — Déposer une annonce (`PUBLISHER`, `ADMIN`)
+- `POST /api/services/{id}/book` — Réserver un service (`CLIENT`, `ADMIN`)
+- `POST /api/services/{id}/cancel` — Annuler une réservation (Client, Déposeur ou `ADMIN`)
+- `POST /api/services/{id}/complete` — Marquer un service terminé (Client, Déposeur ou `ADMIN`)
+- `DELETE /api/services/{id}` — Supprimer une annonce (son Déposeur ou `ADMIN`)
+- `GET /api/admin/users` — Lister les utilisateurs (`ADMIN`)
+- `PATCH /api/admin/users/{id}/role` — Changer le rôle d'un utilisateur (`ADMIN`)
+- `DELETE /api/admin/users/{id}` — Supprimer un utilisateur (`ADMIN`)
+- `GET /api/health` — Vérification de santé
 
 ## Arrêter le projet
 

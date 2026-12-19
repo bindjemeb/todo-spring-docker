@@ -1,4 +1,4 @@
-package com.example.todo;
+package com.bindj.services;
 
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
@@ -10,9 +10,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 @OpenAPIDefinition(
         info = @Info(
-                title = "Todo API",
-                version = "2.0",
-                description = "API REST de gestion de tâches multi-utilisateurs (Spring Boot + PostgreSQL + JWT)"
+                title = "Services Hub API",
+                version = "3.0",
+                description = "API REST de mise en relation de services entre déposeurs d'annonces et clients (Spring Boot + PostgreSQL + JWT)"
         )
 )
 @SecurityScheme(

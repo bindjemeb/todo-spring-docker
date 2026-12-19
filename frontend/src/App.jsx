@@ -1,8 +1,24 @@
 import { useEffect, useState } from 'react';
 
-const TASKS_API = '/api/tasks';
+const SERVICES_API = '/api/services';
+const CATEGORIES_API = '/api/categories';
 const AUTH_API = '/api/auth';
+const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
+const MAX_PHOTOS = 4;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+const STATUS_LABELS = {
+  OPEN: 'Disponible',
+  RESERVED: 'Réservé',
+  COMPLETED: 'Terminé',
+};
+
+const ROLE_LABELS = {
+  ADMIN: 'Administrateur',
+  PUBLISHER: "Déposeur d'annonce",
+  CLIENT: 'Client',
+};
 
 function loadStoredSession() {
   try {
@@ -16,7 +32,7 @@ function loadStoredSession() {
 function getRouteFromPath(pathname) {
   if (pathname === '/connexion') return 'login';
   if (pathname === '/inscription') return 'register';
-  if (pathname === '/taches') return 'tasks';
+  if (pathname === '/services' || pathname === '/taches') return 'services';
   return 'home';
 }
 
@@ -24,25 +40,61 @@ export default function App() {
   const [session, setSession] = useState(loadStoredSession);
   const [route, setRoute] = useState(() => getRouteFromPath(window.location.pathname));
 
+  // Auth form state
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [registerRole, setRegisterRole] = useState('CLIENT');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  const [tasks, setTasks] = useState([]);
-  const [title, setTitle] = useState('');
-  const [filter, setFilter] = useState('all');
+  // Services state
+  const [services, setServices] = useState([]);
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'announcements' | 'bookings' | 'admin'
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [actionId, setActionId] = useState(null);
+
+  // Categories state (from PostgreSQL)
+  const [categories, setCategories] = useState([]);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryBusy, setCategoryBusy] = useState(false);
+
+  // Admin users state
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminBusyId, setAdminBusyId] = useState(null);
+
+  // Publish form state
+  const [showForm, setShowForm] = useState(false);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState('');
+  const [price, setPrice] = useState('');
+  const [location, setLocation] = useState('');
+  const [description, setDescription] = useState('');
+  const [selectedPhotos, setSelectedPhotos] = useState([]); // [{ file, previewUrl }]
+  const [photoError, setPhotoError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Lightbox state: { urls: string[], index: number, title: string } | null
+  const [lightbox, setLightbox] = useState(null);
+
+  const userRole = session?.role || null;
+  const isAdmin = userRole === 'ADMIN';
+  const canPublish = userRole === 'PUBLISHER' || isAdmin;
+  const canBook = userRole === 'CLIENT' || isAdmin;
 
   function navigate(nextRoute) {
     const pathMap = {
       home: '/',
       login: '/connexion',
       register: '/inscription',
-      tasks: '/taches',
+      services: '/services',
     };
     const nextPath = pathMap[nextRoute] || '/';
     if (window.location.pathname !== nextPath) {
@@ -71,18 +123,17 @@ export default function App() {
 
   function handleLogout() {
     saveSession(null);
-    setTasks([]);
-    setTitle('');
+    setActiveTab('all');
+    setShowForm(false);
+    setAdminUsers([]);
     setError('');
-    setFilter('all');
     navigate('home');
   }
 
   function authHeaders(extra = {}) {
-    return {
-      Authorization: `Bearer ${session?.token}`,
-      ...extra,
-    };
+    return session?.token
+      ? { Authorization: `Bearer ${session.token}`, ...extra }
+      : { ...extra };
   }
 
   async function extractErrorMessage(res, fallback) {
@@ -95,34 +146,102 @@ export default function App() {
     return fallback;
   }
 
-  async function loadTasks() {
+  // Synchronise le rôle et le profil courant au chargement
+  useEffect(() => {
     if (!session?.token) return;
+    let cancelled = false;
+    fetch(`${AUTH_API}/me`, { headers: { Authorization: `Bearer ${session.token}` } })
+      .then((res) => {
+        if (res.status === 401) {
+          if (!cancelled) saveSession(null);
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((profile) => {
+        if (!cancelled && profile) {
+          if (profile.role !== session.role || profile.displayName !== session.displayName) {
+            saveSession({
+              token: session.token,
+              username: profile.username,
+              displayName: profile.displayName || profile.username,
+              role: profile.role,
+            });
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.token]);
+
+  async function loadCategories() {
+    try {
+      const res = await fetch(CATEGORIES_API);
+      if (!res.ok) return;
+      const data = await res.json();
+      setCategories(data);
+      setCategory((current) => {
+        if (current && data.some((c) => c.name === current)) return current;
+        return data.length > 0 ? data[0].name : '';
+      });
+    } catch {
+      // ignore initial load error; handled by main alert if API down
+    }
+  }
+
+  async function loadServices() {
     try {
       setLoading(true);
       setError('');
-      const res = await fetch(TASKS_API, { headers: authHeaders() });
-      if (res.status === 401) {
-        saveSession(null);
-        setTasks([]);
-        navigate('login');
-        setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
-        return;
-      }
+      const res = await fetch(SERVICES_API, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
       const data = await res.json();
-      setTasks(data);
+      setServices(data);
     } catch {
-      setError("Impossible de charger vos tâches depuis l'API Spring Boot.");
+      setError("Impossible de charger les annonces depuis l'API Spring Boot.");
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => {
-    if (session?.token && route === 'tasks') {
-      loadTasks();
+  async function loadAdminUsers() {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminLoading(true);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users`, { headers: authHeaders() });
+      if (res.status === 401) {
+        saveSession(null);
+        navigate('login');
+        return;
+      }
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de charger les utilisateurs.'));
+        return;
+      }
+      const data = await res.json();
+      setAdminUsers(data);
+    } catch {
+      setError("Impossible de contacter l'API d'administration.");
+    } finally {
+      setAdminLoading(false);
     }
-  }, [session?.token, route]);
+  }
+
+  useEffect(() => {
+    if (route === 'services' || route === 'home') {
+      loadServices();
+      loadCategories();
+    }
+  }, [route, session?.token]);
+
+  useEffect(() => {
+    if (route === 'services' && activeTab === 'admin' && isAdmin) {
+      loadAdminUsers();
+    }
+  }, [route, activeTab, isAdmin]);
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
@@ -132,7 +251,14 @@ export default function App() {
     const isRegister = route === 'register';
     const endpoint = isRegister ? `${AUTH_API}/register` : `${AUTH_API}/login`;
     const body = isRegister
-      ? { username: username.trim(), displayName: displayName.trim(), password }
+      ? {
+          username: username.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          displayName: displayName.trim(),
+          password,
+          role: registerRole,
+        }
       : { username: username.trim(), password };
 
     try {
@@ -158,11 +284,17 @@ export default function App() {
         token: data.token,
         username: data.username,
         displayName: data.displayName || data.username,
+        email: data.email || '',
+        phone: data.phone || '',
+        role: data.role || 'CLIENT',
       });
       setUsername('');
+      setEmail('');
+      setPhone('');
       setDisplayName('');
       setPassword('');
-      navigate('tasks');
+      setActiveTab('all');
+      navigate('services');
     } catch {
       setAuthError("Impossible de contacter l'API d'authentification.");
     } finally {
@@ -170,18 +302,80 @@ export default function App() {
     }
   }
 
-  async function handleAdd(e) {
+  function clearSelectedPhotos() {
+    selectedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    setSelectedPhotos([]);
+    setPhotoError('');
+  }
+
+  function handleSelectPhotos(e) {
+    const incoming = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (incoming.length === 0) return;
+
+    setPhotoError('');
+    const remaining = MAX_PHOTOS - selectedPhotos.length;
+    if (remaining <= 0) {
+      setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+      return;
+    }
+
+    const accepted = [];
+    for (const file of incoming) {
+      if (!file.type.startsWith('image/')) {
+        setPhotoError('Seules les images (JPEG, PNG, WebP, GIF) sont acceptées.');
+        continue;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        setPhotoError(`« ${file.name} » dépasse la limite de 5 Mo.`);
+        continue;
+      }
+      if (accepted.length >= remaining) {
+        setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+        break;
+      }
+      accepted.push({ file, previewUrl: URL.createObjectURL(file) });
+    }
+
+    if (accepted.length > 0) {
+      setSelectedPhotos((prev) => [...prev, ...accepted]);
+    }
+  }
+
+  function handleRemoveSelectedPhoto(index) {
+    setSelectedPhotos((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
+    setPhotoError('');
+  }
+
+  async function handlePublish(e) {
     e.preventDefault();
-    const trimmed = title.trim();
-    if (!trimmed) return;
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length < 3) return;
 
     try {
       setSubmitting(true);
       setError('');
-      const res = await fetch(TASKS_API, {
+      setPhotoError('');
+      const payload = {
+        title: trimmedTitle,
+        category,
+        price: price === '' ? null : Number(price),
+        location: location.trim(),
+        description: description.trim(),
+      };
+      const res = await fetch(SERVICES_API, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ title: trimmed, completed: false }),
+        body: JSON.stringify(payload),
       });
       if (res.status === 401) {
         saveSession(null);
@@ -189,53 +383,238 @@ export default function App() {
         setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
         return;
       }
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
-      const created = await res.json();
-      setTasks((prev) => [...prev, created]);
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de publier l'annonce."));
+        return;
+      }
+      let created = await res.json();
+
+      if (selectedPhotos.length > 0) {
+        const formData = new FormData();
+        selectedPhotos.forEach((p) => formData.append('files', p.file));
+        const uploadRes = await fetch(`${SERVICES_API}/${created.id}/photos`, {
+          method: 'POST',
+          headers: authHeaders(),
+          body: formData,
+        });
+        if (uploadRes.ok) {
+          created = await uploadRes.json();
+        } else {
+          setError(
+            await extractErrorMessage(
+              uploadRes,
+              "L'annonce a été créée mais l'envoi des photos a échoué."
+            )
+          );
+        }
+      }
+
+      setServices((prev) => [created, ...prev]);
       setTitle('');
+      setPrice('');
+      setLocation('');
+      setDescription('');
+      clearSelectedPhotos();
+      setShowForm(false);
     } catch {
-      setError("Impossible d'ajouter la tâche.");
+      setError("Impossible de publier l'annonce.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleToggle(id) {
-    try {
-      setError('');
-      const res = await fetch(`${TASKS_API}/${id}/toggle`, {
-        method: 'PATCH',
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
-        saveSession(null);
-        navigate('login');
+  async function handleUploadMorePhotos(serviceId, e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) {
+        setError('Seules les images (JPEG, PNG, WebP, GIF) sont acceptées.');
         return;
       }
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
+      if (file.size > MAX_PHOTO_BYTES) {
+        setError(`« ${file.name} » dépasse la limite de 5 Mo.`);
+        return;
+      }
+    }
+
+    try {
+      setActionId(serviceId);
+      setError('');
+      const formData = new FormData();
+      files.forEach((f) => formData.append('files', f));
+      const res = await fetch(`${SERVICES_API}/${serviceId}/photos`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: formData,
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'ajouter ces photos."));
+        return;
+      }
       const updated = await res.json();
-      setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      setServices((prev) => prev.map((s) => (s.id === serviceId ? updated : s)));
     } catch {
-      setError('Impossible de mettre à jour le statut de la tâche.');
+      setError("Erreur réseau lors de l'envoi des photos.");
+    } finally {
+      setActionId(null);
     }
   }
 
-  async function handleDelete(id) {
+  async function handleDeletePhoto(serviceId, photoUrl) {
+    const photoId = photoUrl.split('/').pop();
     try {
+      setActionId(serviceId);
       setError('');
-      const res = await fetch(`${TASKS_API}/${id}`, {
+      const res = await fetch(`${SERVICES_API}/${serviceId}/photos/${photoId}`, {
         method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de supprimer cette photo.'));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === serviceId ? updated : s)));
+    } catch {
+      setError('Erreur réseau lors de la suppression de la photo.');
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleServiceAction(id, action, method = 'POST') {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    try {
+      setActionId(id);
+      setError('');
+      const url = action ? `${SERVICES_API}/${id}/${action}` : `${SERVICES_API}/${id}`;
+      const res = await fetch(url, {
+        method,
         headers: authHeaders(),
       });
       if (res.status === 401) {
         saveSession(null);
         navigate('login');
+        setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
         return;
       }
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
-      setTasks((prev) => prev.filter((t) => t.id !== id));
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "L'opération a échoué."));
+        return;
+      }
+      if (method === 'DELETE') {
+        setServices((prev) => prev.filter((s) => s.id !== id));
+      } else {
+        const updated = await res.json();
+        setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      }
     } catch {
-      setError('Impossible de supprimer la tâche.');
+      setError("Erreur réseau lors de l'action sur le service.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleAddCategory(e) {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (trimmed.length < 2) return;
+    try {
+      setCategoryBusy(true);
+      setError('');
+      const res = await fetch(CATEGORIES_API, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'ajouter cette catégorie."));
+        return;
+      }
+      const created = await res.json();
+      setCategories((prev) =>
+        [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+      );
+      if (!category) setCategory(created.name);
+      setNewCategoryName('');
+    } catch {
+      setError("Erreur réseau lors de l'ajout de la catégorie.");
+    } finally {
+      setCategoryBusy(false);
+    }
+  }
+
+  async function handleDeleteCategory(catId) {
+    try {
+      setCategoryBusy(true);
+      setError('');
+      const res = await fetch(`${CATEGORIES_API}/${catId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de supprimer cette catégorie.'));
+        return;
+      }
+      setCategories((prev) => {
+        const next = prev.filter((c) => c.id !== catId);
+        if (next.length > 0 && !next.some((c) => c.name === category)) {
+          setCategory(next[0].name);
+        }
+        return next;
+      });
+    } catch {
+      setError('Erreur réseau lors de la suppression de la catégorie.');
+    } finally {
+      setCategoryBusy(false);
+    }
+  }
+
+  async function handleAdminChangeRole(userId, nextRole) {
+    try {
+      setAdminBusyId(userId);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users/${userId}/role`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ role: nextRole }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de modifier le rôle.'));
+        return;
+      }
+      const updated = await res.json();
+      setAdminUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+    } catch {
+      setError('Erreur réseau lors de la modification du rôle.');
+    } finally {
+      setAdminBusyId(null);
+    }
+  }
+
+  async function handleAdminDeleteUser(userId) {
+    try {
+      setAdminBusyId(userId);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users/${userId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de supprimer l'utilisateur."));
+        return;
+      }
+      setAdminUsers((prev) => prev.filter((u) => u.id !== userId));
+      loadServices();
+    } catch {
+      setError("Erreur réseau lors de la suppression de l'utilisateur.");
+    } finally {
+      setAdminBusyId(null);
     }
   }
 
@@ -249,15 +628,18 @@ export default function App() {
     return (
       <div className="landing-page">
         <nav className="navbar">
-          <a
-            href="/"
-            className="brand"
-            onClick={(e) => handleNavClick(e, 'home')}
-          >
+          <a href="/" className="brand" onClick={(e) => handleNavClick(e, 'home')}>
             <span className="brand-dot" />
-            Mes Tâches
+            Services Hub
           </a>
           <div className="nav-links">
+            <a
+              href="/services"
+              className="nav-link"
+              onClick={(e) => handleNavClick(e, 'services')}
+            >
+              Annonces
+            </a>
             <a
               href="http://localhost:8080/swagger-ui.html"
               className="nav-link"
@@ -269,9 +651,9 @@ export default function App() {
             {session?.token ? (
               <>
                 <a
-                  href="/taches"
+                  href="/services"
                   className="nav-btn-primary"
-                  onClick={(e) => handleNavClick(e, 'tasks')}
+                  onClick={(e) => handleNavClick(e, 'services')}
                 >
                   Mon espace ({session.displayName})
                 </a>
@@ -301,80 +683,119 @@ export default function App() {
         </nav>
 
         <section className="hero">
-          <span className="hero-badge">Spring Boot 3 • React • PostgreSQL • Docker</span>
-          <h1>Organisez vos tâches simplement, dans votre espace personnel.</h1>
+          <span className="hero-badge">Rôles Admin • Déposeur d&apos;annonce • Client</span>
+          <h1>Proposez vos services ou réservez ceux dont vous avez besoin.</h1>
           <p className="hero-text">
-            Créez votre compte en quelques secondes, suivez l&apos;avancement de vos tâches au quotidien
-            et retrouvez vos données en toute sécurité grâce à une authentification JWT dédiée.
+            Inscrivez-vous en tant que <strong>Déposeur d&apos;annonce</strong> pour publier vos
+            prestations, en tant que <strong>Client</strong> pour réserver des services, ou
+            connectez-vous en <strong>Administrateur</strong> pour superviser la plateforme.
           </p>
-          <div className="hero-actions">
-            {session?.token ? (
+          {!session?.token && (
+            <div className="hero-actions">
               <a
-                href="/taches"
-                className="cta-primary"
-                onClick={(e) => handleNavClick(e, 'tasks')}
+                href="/services"
+                className="cta-secondary"
+                onClick={(e) => handleNavClick(e, 'services')}
               >
-                Accéder à mes tâches →
+                Parcourir les annonces
               </a>
-            ) : (
-              <>
-                <a
-                  href="/connexion"
-                  className="cta-primary"
-                  onClick={(e) => handleNavClick(e, 'login')}
-                >
-                  Se connecter →
-                </a>
-                <a
-                  href="/inscription"
-                  className="cta-secondary"
-                  onClick={(e) => handleNavClick(e, 'register')}
-                >
-                  Créer un compte
-                </a>
-              </>
-            )}
-          </div>
+            </div>
+          )}
         </section>
 
         <section className="features">
           <article className="feature-card">
-            <div className="feature-icon">🔒</div>
-            <h3>Espace privé sécurisé</h3>
+            <div className="feature-icon">📢</div>
+            <h3>Déposeur d&apos;annonce</h3>
             <p>
-              Chaque utilisateur dispose de son propre compte avec mot de passe chiffré (BCrypt)
-              et session JWT : vos tâches restent strictement privées.
+              Publiez vos services avec tarif, photos et ville, et suivez vos réservations.
             </p>
           </article>
           <article className="feature-card">
-            <div className="feature-icon">✅</div>
-            <h3>Suivi clair et rapide</h3>
+            <div className="feature-icon">🤝</div>
+            <h3>Client</h3>
             <p>
-              Ajoutez vos tâches, filtrez par statut (Toutes, En cours, Terminées), cochez ce qui
-              est fait et supprimez en un clic.
+              Parcourez les annonces disponibles, réservez en un clic et suivez l&apos;avancement.
             </p>
           </article>
           <article className="feature-card">
-            <div className="feature-icon">🐳</div>
-            <h3>Architecture conteneurisée</h3>
+            <div className="feature-icon">🛡️</div>
+            <h3>Administrateur</h3>
             <p>
-              Frontend React servi par Nginx, API REST Spring Boot documentée par Swagger et base
-              PostgreSQL persistante orchestrés sur Docker.
+              Gérez les comptes, rôles, catégories en base et modérez les annonces.
             </p>
           </article>
         </section>
 
+        <section className="home-listings">
+          <div className="home-listings-head">
+            <h2>Annonces récentes ({services.length})</h2>
+            <a
+              href="/services"
+              className="home-see-all"
+              onClick={(e) => handleNavClick(e, 'services')}
+            >
+              Voir tout le catalogue →
+            </a>
+          </div>
+          {loading ? (
+            <p className="home-listings-empty">Chargement des annonces...</p>
+          ) : services.length === 0 ? (
+            <p className="home-listings-empty">
+              Aucune annonce publiée pour le moment. Connectez-vous pour déposer la première !
+            </p>
+          ) : (
+            <div className="home-listings-grid">
+              {services.slice(0, 6).map((service) => (
+                <article
+                  key={service.id}
+                  className="home-listing-card"
+                  onClick={() => navigate('services')}
+                >
+                  {service.photoUrls && service.photoUrls.length > 0 && (
+                    <div className="home-listing-photo">
+                      <img src={service.photoUrls[0]} alt={service.title} />
+                    </div>
+                  )}
+                  <div className="home-listing-body">
+                    <div className="home-listing-top">
+                      <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                        {STATUS_LABELS[service.status] || service.status}
+                      </span>
+                      <span className="home-listing-price">
+                        {service.price !== null && service.price !== undefined
+                          ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
+                          : 'À convenir'}
+                      </span>
+                    </div>
+                    <h3>{service.title}</h3>
+                    <div className="home-listing-meta">
+                      <span>{service.category}</span>
+                      {service.location && <span>• 📍 {service.location}</span>}
+                    </div>
+                    {service.description && (
+                      <p className="home-listing-desc">{service.description}</p>
+                    )}
+                    <div className="home-listing-pub">
+                      Par <strong>{service.publisherDisplayName}</strong>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
         <footer className="footer">
-          <span>Mes Tâches — Application de démonstration Full-Stack Docker</span>
+          <span>Services Hub — Spring Boot + React + PostgreSQL + RBAC JWT</span>
           <div className="footer-links">
             <a href="/connexion" onClick={(e) => handleNavClick(e, 'login')}>
               Page de connexion
             </a>
-            <a
-              href="http://localhost:8080/swagger-ui.html"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href="/services" onClick={(e) => handleNavClick(e, 'services')}>
+              Catalogue des services
+            </a>
+            <a href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noreferrer">
               Documentation Swagger
             </a>
           </div>
@@ -383,25 +804,21 @@ export default function App() {
     );
   }
 
-  // 2. Page Connexion / Inscription (ou redirection si /taches sans session)
-  if (!session?.token || route === 'login' || route === 'register') {
+  // 2. Page Connexion / Inscription
+  if (route === 'login' || route === 'register') {
     const authMode = route === 'register' ? 'register' : 'login';
 
     return (
       <div className="page">
         <main className="card auth-card">
-          <a
-            href="/"
-            className="back-link"
-            onClick={(e) => handleNavClick(e, 'home')}
-          >
+          <a href="/" className="back-link" onClick={(e) => handleNavClick(e, 'home')}>
             ← Retour à la présentation
           </a>
 
           <header className="header">
             <div>
               <h1>Espace Utilisateur</h1>
-              <p className="subtitle">Connectez-vous pour gérer vos tâches personnelles</p>
+              <p className="subtitle">Connectez-vous ou créez votre compte avec votre rôle</p>
             </div>
             <a
               className="swagger-link"
@@ -433,13 +850,37 @@ export default function App() {
           {authError && <div className="alert">{authError}</div>}
 
           <form className="auth-form" onSubmit={handleAuthSubmit}>
+            {authMode === 'register' && (
+              <div className="field">
+                <span>Choisissez votre rôle</span>
+                <div className="role-picker">
+                  <button
+                    type="button"
+                    className={`role-option ${registerRole === 'CLIENT' ? 'selected' : ''}`}
+                    onClick={() => setRegisterRole('CLIENT')}
+                  >
+                    <strong>🤝 Client</strong>
+                    <small>Réserver des services</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`role-option ${registerRole === 'PUBLISHER' ? 'selected' : ''}`}
+                    onClick={() => setRegisterRole('PUBLISHER')}
+                  >
+                    <strong>📢 Déposeur d&apos;annonce</strong>
+                    <small>Publier mes services</small>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <label className="field">
-              <span>Nom d&apos;utilisateur</span>
+              <span>{authMode === 'register' ? "Nom d'utilisateur" : "Nom d'utilisateur ou email"}</span>
               <input
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="ex. alice"
+                placeholder={authMode === 'register' ? 'ex. alice' : 'ex. alice ou alice@exemple.fr'}
                 autoComplete="username"
                 required
                 minLength={3}
@@ -448,16 +889,44 @@ export default function App() {
             </label>
 
             {authMode === 'register' && (
-              <label className="field">
-                <span>Nom affiché (optionnel)</span>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="ex. Alice Martin"
-                  disabled={authLoading}
-                />
-              </label>
+              <>
+                <label className="field">
+                  <span>Email (unique) *</span>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="ex. alice@exemple.fr"
+                    autoComplete="email"
+                    required
+                    disabled={authLoading}
+                  />
+                </label>
+
+                <label className="field">
+                  <span>Téléphone (unique) *</span>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                    autoComplete="tel"
+                    required
+                    disabled={authLoading}
+                  />
+                </label>
+
+                <label className="field">
+                  <span>Nom affiché (optionnel)</span>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="ex. Alice Martin"
+                    disabled={authLoading}
+                  />
+                </label>
+              </>
             )}
 
             <label className="field">
@@ -478,42 +947,67 @@ export default function App() {
               {authLoading
                 ? 'Patientez...'
                 : authMode === 'register'
-                ? 'Créer mon compte'
+                ? `Créer mon compte (${ROLE_LABELS[registerRole]})`
                 : 'Se connecter'}
             </button>
           </form>
+
+          {authMode === 'login' && (
+            <p className="demo-hint">
+              Compte administrateur par défaut : <code>admin</code> / <code>admin123</code>
+            </p>
+          )}
         </main>
       </div>
     );
   }
 
-  // 3. Espace personnel des tâches (/taches)
-  const completedCount = tasks.filter((t) => t.completed).length;
-  const activeCount = tasks.length - completedCount;
+  // 3. Plateforme de Services (/services)
+  const myUsername = session?.username;
+  const openCount = services.filter((s) => s.status === 'OPEN').length;
+  const myAnnouncements = services.filter((s) => myUsername && s.publisherUsername === myUsername);
+  const myBookings = services.filter((s) => myUsername && s.clientUsername === myUsername);
 
-  const visibleTasks = tasks.filter((t) => {
-    if (filter === 'active') return !t.completed;
-    if (filter === 'completed') return t.completed;
+  const tabBaseList =
+    activeTab === 'announcements'
+      ? myAnnouncements
+      : activeTab === 'bookings'
+      ? myBookings
+      : services;
+
+  const query = search.trim().toLowerCase();
+  const visibleServices = tabBaseList.filter((s) => {
+    if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
+    if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
+    if (query) {
+      const hay = `${s.title} ${s.description || ''} ${s.location || ''} ${s.category} ${s.publisherDisplayName}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
     return true;
   });
 
   return (
     <div className="page">
-      <main className="card">
+      <main className="card wide-card">
         <header className="header">
           <div>
-            <h1>Mes Tâches</h1>
+            <h1>Services Hub</h1>
             <p className="subtitle">
-              Connecté en tant que <strong>{session.displayName}</strong>{' '}
-              <span className="user-badge">@{session.username}</span>
+              {session?.token ? (
+                <>
+                  Connecté en tant que <strong>{session.displayName}</strong>{' '}
+                  <span className="user-badge">@{session.username}</span>{' '}
+                  <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
+                    {ROLE_LABELS[userRole] || userRole}
+                  </span>
+                </>
+              ) : (
+                'Parcourez les annonces — connectez-vous pour déposer ou réserver un service'
+              )}
             </p>
           </div>
           <div className="header-actions">
-            <a
-              href="/"
-              className="secondary-link"
-              onClick={(e) => handleNavClick(e, 'home')}
-            >
+            <a href="/" className="secondary-link" onClick={(e) => handleNavClick(e, 'home')}>
               Accueil
             </a>
             <a
@@ -524,94 +1018,559 @@ export default function App() {
             >
               Swagger API ↗
             </a>
-            <button type="button" className="logout-btn" onClick={handleLogout}>
-              Déconnexion
-            </button>
+            {session?.token ? (
+              <>
+                {canPublish && (
+                  <button
+                    type="button"
+                    className="publish-toggle-btn"
+                    onClick={() => {
+                      if (activeTab === 'admin') setActiveTab('all');
+                      setShowForm((v) => !v);
+                    }}
+                  >
+                    {showForm ? 'Fermer le formulaire' : '+ Déposer une annonce'}
+                  </button>
+                )}
+                <button type="button" className="logout-btn" onClick={handleLogout}>
+                  Déconnexion
+                </button>
+              </>
+            ) : (
+              <a
+                href="/connexion"
+                className="publish-toggle-btn"
+                onClick={(e) => handleNavClick(e, 'login')}
+              >
+                Se connecter
+              </a>
+            )}
           </div>
         </header>
 
-        <form className="task-form" onSubmit={handleAdd}>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Ajouter une nouvelle tâche..."
-            disabled={submitting}
-          />
-          <button type="submit" disabled={submitting || !title.trim()}>
-            {submitting ? 'Ajout...' : 'Ajouter'}
-          </button>
-        </form>
+        {showForm && canPublish && (
+          <form className="publish-form" onSubmit={handlePublish}>
+            <h2>Déposer une nouvelle annonce de service</h2>
+            <div className="publish-grid">
+              <label className="field">
+                <span>Titre du service *</span>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="ex. Dépannage informatique à domicile"
+                  required
+                  minLength={3}
+                  disabled={submitting}
+                />
+              </label>
+
+              <label className="field">
+                <span>Catégorie</span>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  disabled={submitting || categories.length === 0}
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span>Tarif (€)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="ex. 40 (optionnel)"
+                  disabled={submitting}
+                />
+              </label>
+
+              <label className="field">
+                <span>Ville / Zone</span>
+                <input
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="ex. Paris / À distance"
+                  disabled={submitting}
+                />
+              </label>
+            </div>
+
+            <label className="field">
+              <span>Description</span>
+              <textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Décrivez votre prestation, vos disponibilités..."
+                disabled={submitting}
+              />
+            </label>
+
+            <div className="field">
+              <span>
+                Photos de l&apos;annonce ({selectedPhotos.length}/{MAX_PHOTOS} max — 5 Mo/photo)
+              </span>
+              <div className="photo-upload-row">
+                <label className={`photo-picker-btn ${selectedPhotos.length >= MAX_PHOTOS ? 'disabled' : ''}`}>
+                  📷 Choisir des photos
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    multiple
+                    disabled={submitting || selectedPhotos.length >= MAX_PHOTOS}
+                    onChange={handleSelectPhotos}
+                  />
+                </label>
+                {selectedPhotos.length > 0 && (
+                  <button
+                    type="button"
+                    className="logout-btn"
+                    onClick={clearSelectedPhotos}
+                    disabled={submitting}
+                  >
+                    Tout retirer
+                  </button>
+                )}
+              </div>
+              {photoError && <p className="photo-error">{photoError}</p>}
+              {selectedPhotos.length > 0 && (
+                <div className="photo-preview-grid">
+                  {selectedPhotos.map((p, idx) => (
+                    <div key={p.previewUrl} className="photo-thumb">
+                      <img src={p.previewUrl} alt={`Aperçu ${idx + 1}`} />
+                      <button
+                        type="button"
+                        className="photo-remove-btn"
+                        title="Retirer cette photo"
+                        onClick={() => handleRemoveSelectedPhoto(idx)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="publish-actions">
+              <button
+                type="button"
+                className="logout-btn"
+                onClick={() => {
+                  clearSelectedPhotos();
+                  setShowForm(false);
+                }}
+                disabled={submitting}
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="primary-btn"
+                disabled={submitting || title.trim().length < 3}
+              >
+                {submitting ? 'Publication...' : "Publier l'annonce"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {error && (
           <div className="alert">
             <span>{error}</span>
-            <button type="button" className="retry-btn" onClick={loadTasks}>
-              Réessayer
+            <button
+              type="button"
+              className="retry-btn"
+              onClick={activeTab === 'admin' ? loadAdminUsers : loadServices}
+            >
+              Actualiser
             </button>
           </div>
         )}
 
-        <div className="toolbar">
-          <div className="stats">
-            <span>Total : <strong>{tasks.length}</strong></span>
-            <span>En cours : <strong>{activeCount}</strong></span>
-            <span>Terminées : <strong>{completedCount}</strong></span>
-          </div>
-          <div className="filters">
+        <div className="view-tabs">
+          <button
+            type="button"
+            className={activeTab === 'all' ? 'active' : ''}
+            onClick={() => setActiveTab('all')}
+          >
+            Catalogue ({services.length}) · <strong>{openCount} dispo</strong>
+          </button>
+          {canPublish && (
             <button
               type="button"
-              className={filter === 'all' ? 'active' : ''}
-              onClick={() => setFilter('all')}
+              className={activeTab === 'announcements' ? 'active' : ''}
+              onClick={() => setActiveTab('announcements')}
             >
-              Toutes
+              Mes annonces déposées ({myAnnouncements.length})
             </button>
+          )}
+          {canBook && (
             <button
               type="button"
-              className={filter === 'active' ? 'active' : ''}
-              onClick={() => setFilter('active')}
+              className={activeTab === 'bookings' ? 'active' : ''}
+              onClick={() => setActiveTab('bookings')}
             >
-              En cours
+              Mes réservations client ({myBookings.length})
             </button>
+          )}
+          {isAdmin && (
             <button
               type="button"
-              className={filter === 'completed' ? 'active' : ''}
-              onClick={() => setFilter('completed')}
+              className={activeTab === 'admin' ? 'active admin-tab' : 'admin-tab'}
+              onClick={() => setActiveTab('admin')}
             >
-              Terminées
+              🛡️ Administration ({adminUsers.length || 'Utilisateurs'})
             </button>
-          </div>
+          )}
         </div>
 
-        {loading ? (
-          <p className="empty">Chargement de vos tâches...</p>
-        ) : visibleTasks.length === 0 ? (
-          <p className="empty">Aucune tâche dans votre espace pour le moment.</p>
-        ) : (
-          <ul className="task-list">
-            {visibleTasks.map((task) => (
-              <li key={task.id} className={`task-item ${task.completed ? 'completed' : ''}`}>
-                <label className="task-label">
-                  <input
-                    type="checkbox"
-                    checked={task.completed}
-                    onChange={() => handleToggle(task.id)}
-                  />
-                  <span className="task-title">{task.title}</span>
-                </label>
+        {activeTab === 'admin' && isAdmin ? (
+          <section className="admin-panel">
+            <h2>Gestion des utilisateurs et des rôles</h2>
+            {adminLoading ? (
+              <p className="empty">Chargement des comptes utilisateurs...</p>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Utilisateur</th>
+                      <th>Nom affiché</th>
+                      <th>Email</th>
+                      <th>Téléphone</th>
+                      <th>Rôle</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adminUsers.map((u) => {
+                      const isSelf = u.username === session.username;
+                      const busy = adminBusyId === u.id;
+                      return (
+                        <tr key={u.id}>
+                          <td>#{u.id}</td>
+                          <td>
+                            <strong>@{u.username}</strong>
+                            {isSelf && <span className="me-pill">Vous</span>}
+                          </td>
+                          <td>{u.displayName}</td>
+                          <td>{u.email || '—'}</td>
+                          <td>{u.phone || '—'}</td>
+                          <td>
+                            <select
+                              value={u.role}
+                              disabled={busy || isSelf}
+                              onChange={(e) => handleAdminChangeRole(u.id, e.target.value)}
+                            >
+                              <option value="CLIENT">Client</option>
+                              <option value="PUBLISHER">Déposeur d&apos;annonce</option>
+                              <option value="ADMIN">Administrateur</option>
+                            </select>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="delete-btn"
+                              disabled={busy || isSelf}
+                              onClick={() => handleAdminDeleteUser(u.id)}
+                            >
+                              Supprimer
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="admin-section">
+              <h2>Paramétrage des catégories (Base de données)</h2>
+              <form className="category-form" onSubmit={handleAddCategory}>
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder="Nouvelle catégorie (ex. Photographie, Coaching...)"
+                  minLength={2}
+                  maxLength={60}
+                  disabled={categoryBusy}
+                />
                 <button
-                  type="button"
-                  className="delete-btn"
-                  onClick={() => handleDelete(task.id)}
-                  title="Supprimer cette tâche"
+                  type="submit"
+                  className="primary-btn"
+                  disabled={categoryBusy || newCategoryName.trim().length < 2}
                 >
-                  Supprimer
+                  + Ajouter
                 </button>
-              </li>
-            ))}
-          </ul>
+              </form>
+              <div className="category-chips">
+                {categories.map((cat) => (
+                  <span key={cat.id} className="category-chip">
+                    {cat.name}
+                    <button
+                      type="button"
+                      title="Supprimer cette catégorie"
+                      disabled={categoryBusy || categories.length <= 1}
+                      onClick={() => handleDeleteCategory(cat.id)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+        ) : (
+          <>
+            <div className="filter-bar">
+              <input
+                type="text"
+                className="search-input"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Rechercher un service, une ville, un déposeur..."
+              />
+              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                <option value="ALL">Toutes catégories</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                <option value="ALL">Tous statuts</option>
+                <option value="OPEN">Disponible</option>
+                <option value="RESERVED">Réservé</option>
+                <option value="COMPLETED">Terminé</option>
+              </select>
+            </div>
+
+            {loading ? (
+              <p className="empty">Chargement des annonces...</p>
+            ) : visibleServices.length === 0 ? (
+              <p className="empty">
+                {activeTab === 'announcements'
+                  ? "Vous n'avez encore déposé aucune annonce. Cliquez sur « + Déposer une annonce »."
+                  : activeTab === 'bookings'
+                  ? "Vous n'avez encore réservé aucun service dans le catalogue."
+                  : 'Aucune annonce ne correspond à vos critères.'}
+              </p>
+            ) : (
+              <div className="service-list">
+                {visibleServices.map((service) => {
+                  const isPublisher = myUsername && service.publisherUsername === myUsername;
+                  const isClient = myUsername && service.clientUsername === myUsername;
+                  const busy = actionId === service.id;
+
+                  return (
+                    <article
+                      key={service.id}
+                      className={`service-card status-${service.status.toLowerCase()}`}
+                    >
+                      <div className="service-top">
+                        <div className="service-meta">
+                          <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                            {STATUS_LABELS[service.status] || service.status}
+                          </span>
+                          <span className="category-badge">{service.category}</span>
+                          {service.location && (
+                            <span className="location-badge">📍 {service.location}</span>
+                          )}
+                        </div>
+                        <div className="service-price">
+                          {service.price !== null && service.price !== undefined
+                            ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
+                            : 'Prix à convenir'}
+                        </div>
+                      </div>
+
+                      <h3 className="service-title">{service.title}</h3>
+                      {service.description && <p className="service-desc">{service.description}</p>}
+
+                      {service.photoUrls && service.photoUrls.length > 0 && (
+                        <div className="service-gallery">
+                          {service.photoUrls.map((url, idx) => (
+                            <div key={url} className="gallery-item">
+                              <img
+                                src={url}
+                                alt={`${service.title} - photo ${idx + 1}`}
+                                onClick={() =>
+                                  setLightbox({
+                                    urls: service.photoUrls,
+                                    index: idx,
+                                    title: service.title,
+                                  })
+                                }
+                              />
+                              {(isPublisher || isAdmin) && (
+                                <button
+                                  type="button"
+                                  className="photo-remove-btn"
+                                  title="Supprimer cette photo"
+                                  disabled={busy}
+                                  onClick={() => handleDeletePhoto(service.id, url)}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="service-parties">
+                        <div className="party">
+                          <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
+                          <strong>{service.publisherDisplayName}</strong>{' '}
+                          <span className="party-handle">@{service.publisherUsername}</span>
+                          {isPublisher && <span className="me-pill">Vous</span>}
+                        </div>
+                        {service.clientUsername && (
+                          <div className="party">
+                            <span className="party-label">Client :</span>{' '}
+                            <strong>{service.clientDisplayName}</strong>{' '}
+                            <span className="party-handle">@{service.clientUsername}</span>
+                            {isClient && <span className="me-pill client-pill">Vous</span>}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="service-actions">
+                        {service.status === 'OPEN' && !isPublisher && (!session?.token || canBook) && (
+                          <button
+                            type="button"
+                            className="book-btn"
+                            disabled={busy}
+                            onClick={() => handleServiceAction(service.id, 'book')}
+                          >
+                            {session?.token
+                              ? busy
+                                ? 'Réservation...'
+                                : 'Réserver ce service (Client)'
+                              : 'Se connecter pour réserver'}
+                          </button>
+                        )}
+
+                        {service.status === 'RESERVED' && (isPublisher || isClient || isAdmin) && (
+                          <>
+                            <button
+                              type="button"
+                              className="complete-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, 'complete')}
+                            >
+                              ✓ Marquer terminé
+                            </button>
+                            <button
+                              type="button"
+                              className="cancel-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, 'cancel')}
+                            >
+                              Annuler la réservation
+                            </button>
+                          </>
+                        )}
+
+                        {(isPublisher || isAdmin) && (
+                          <>
+                            {(service.photoUrls?.length || 0) < MAX_PHOTOS && (
+                              <label className="add-photo-inline-btn">
+                                📷 + Photos ({service.photoUrls?.length || 0}/{MAX_PHOTOS})
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp,image/gif"
+                                  multiple
+                                  disabled={busy}
+                                  onChange={(e) => handleUploadMorePhotos(service.id, e)}
+                                />
+                              </label>
+                            )}
+                            <button
+                              type="button"
+                              className="delete-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                            >
+                              {isAdmin && !isPublisher
+                                ? "Supprimer l'annonce (Admin)"
+                                : "Supprimer l'annonce"}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </main>
+
+      {lightbox && (
+        <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+          <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="lightbox-close"
+              onClick={() => setLightbox(null)}
+              aria-label="Fermer"
+            >
+              ×
+            </button>
+            <img
+              src={lightbox.urls[lightbox.index]}
+              alt={`${lightbox.title} - photo ${lightbox.index + 1}`}
+            />
+            <div className="lightbox-footer">
+              <span>
+                {lightbox.title} ({lightbox.index + 1}/{lightbox.urls.length})
+              </span>
+              {lightbox.urls.length > 1 && (
+                <div className="lightbox-nav">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox((prev) => ({
+                        ...prev,
+                        index: (prev.index - 1 + prev.urls.length) % prev.urls.length,
+                      }))
+                    }
+                  >
+                    ‹ Précédente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox((prev) => ({
+                        ...prev,
+                        index: (prev.index + 1) % prev.urls.length,
+                      }))
+                    }
+                  >
+                    Suivante ›
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

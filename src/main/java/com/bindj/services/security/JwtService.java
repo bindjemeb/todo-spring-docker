@@ -1,5 +1,6 @@
-package com.example.todo;
+package com.bindj.services.security;
 
+import com.bindj.services.enums.Role;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,7 +36,7 @@ public class JwtService {
         this.objectMapper = objectMapper;
     }
 
-    public String generateToken(String username) {
+    public String generateToken(String username, Role role) {
         try {
             long nowSec = System.currentTimeMillis() / 1000L;
             long expSec = (System.currentTimeMillis() + expirationMs) / 1000L;
@@ -43,6 +44,7 @@ public class JwtService {
             Map<String, Object> header = Map.of("alg", "HS256", "typ", "JWT");
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("sub", username);
+            payload.put("role", role != null ? role.name() : Role.CLIENT.name());
             payload.put("iat", nowSec);
             payload.put("exp", expSec);
 
