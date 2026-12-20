@@ -12,6 +12,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -68,6 +69,14 @@ public class AuthController {
             String email,
             String phone,
             Role role
+    ) {}
+
+    public record UpdateProfileRequest(
+            String displayName,
+            String email,
+            String phone,
+            String currentPassword,
+            String newPassword
     ) {}
 
     @PostMapping("/register")
@@ -138,6 +147,51 @@ public class AuthController {
     @SecurityRequirement(name = "bearerAuth")
     public UserProfile me(Authentication authentication) {
         AppUser user = (AppUser) authentication.getPrincipal();
+        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+
+    @PutMapping("/me")
+    @Operation(summary = "Mettre à jour mes informations personnelles (nom affiché, email, téléphone, mot de passe)")
+    @SecurityRequirement(name = "bearerAuth")
+    public UserProfile updateMe(@RequestBody UpdateProfileRequest req, Authentication authentication) {
+        AppUser principal = (AppUser) authentication.getPrincipal();
+        AppUser user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+
+        String displayName = (req.displayName() == null || req.displayName().isBlank())
+                ? user.getUsername()
+                : req.displayName().trim();
+        String email = req.email() == null ? "" : req.email().trim().toLowerCase();
+        String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir une adresse email valide.");
+        }
+        if (!PHONE_PATTERN.matcher(phone).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir un numéro de téléphone valide (8 à 15 chiffres).");
+        }
+        if (userRepository.existsByEmailIgnoreCaseAndIdNot(email, user.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cette adresse email est déjà utilisée par un autre compte.");
+        }
+        if (userRepository.existsByPhoneAndIdNot(phone, user.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce numéro de téléphone est déjà utilisé par un autre compte.");
+        }
+
+        if (req.newPassword() != null && !req.newPassword().isBlank()) {
+            if (req.currentPassword() == null || !passwordEncoder.matches(req.currentPassword(), user.getPasswordHash())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le mot de passe actuel est incorrect.");
+            }
+            if (req.newPassword().length() < 4) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nouveau mot de passe doit contenir au moins 4 caractères.");
+            }
+            user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
+        }
+
+        user.setDisplayName(displayName);
+        user.setEmail(email);
+        user.setPhone(phone);
+        userRepository.save(user);
+
         return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
     }
 }

@@ -33,6 +33,7 @@ function loadStoredSession() {
 function getRouteFromPath(pathname) {
   if (pathname === '/connexion') return 'login';
   if (pathname === '/inscription') return 'register';
+  if (pathname === '/profil') return 'profile';
   if (pathname === '/services' || pathname === '/taches') return 'services';
   return 'home';
 }
@@ -92,6 +93,16 @@ export default function App() {
   const [messageDraft, setMessageDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
 
+  // Profile edit state (/profil)
+  const [profileDisplayName, setProfileDisplayName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSuccess, setProfileSuccess] = useState('');
+
   // Lightbox state: { urls: string[], index: number, title: string } | null
   const [lightbox, setLightbox] = useState(null);
 
@@ -105,6 +116,7 @@ export default function App() {
       home: '/',
       login: '/connexion',
       register: '/inscription',
+      profile: '/profil',
       services: '/services',
     };
     const nextPath = pathMap[nextRoute] || '/';
@@ -113,6 +125,8 @@ export default function App() {
     }
     setRoute(nextRoute);
     setAuthError('');
+    setProfileError('');
+    setProfileSuccess('');
   }
 
   useEffect(() => {
@@ -176,11 +190,18 @@ export default function App() {
       })
       .then((profile) => {
         if (!cancelled && profile) {
-          if (profile.role !== session.role || profile.displayName !== session.displayName) {
+          if (
+            profile.role !== session.role ||
+            profile.displayName !== session.displayName ||
+            (profile.email || '') !== (session.email || '') ||
+            (profile.phone || '') !== (session.phone || '')
+          ) {
             saveSession({
               token: session.token,
               username: profile.username,
               displayName: profile.displayName || profile.username,
+              email: profile.email || '',
+              phone: profile.phone || '',
               role: profile.role,
             });
           }
@@ -785,6 +806,74 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (route === 'profile') {
+      if (!session?.token) {
+        navigate('login');
+        return;
+      }
+      setProfileDisplayName(session.displayName || '');
+      setProfileEmail(session.email || '');
+      setProfilePhone(session.phone || '');
+      setCurrentPassword('');
+      setNewPassword('');
+    }
+  }, [route, session?.displayName, session?.email, session?.phone, session?.token]);
+
+  async function handleUpdateProfile(e) {
+    e.preventDefault();
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    setProfileError('');
+    setProfileSuccess('');
+    setProfileSaving(true);
+
+    try {
+      const payload = {
+        displayName: profileDisplayName.trim(),
+        email: profileEmail.trim(),
+        phone: profilePhone.trim(),
+        currentPassword: currentPassword || null,
+        newPassword: newPassword || null,
+      };
+      const res = await fetch(`${AUTH_API}/me`, {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        saveSession(null);
+        navigate('login');
+        setAuthError('Votre session a expiré. Veuillez vous reconnecter.');
+        return;
+      }
+      if (!res.ok) {
+        setProfileError(
+          await extractErrorMessage(res, 'Impossible de mettre à jour vos informations.')
+        );
+        return;
+      }
+      const updated = await res.json();
+      saveSession({
+        token: session.token,
+        username: updated.username,
+        displayName: updated.displayName || updated.username,
+        email: updated.email || '',
+        phone: updated.phone || '',
+        role: updated.role || session.role,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setProfileSuccess('Vos informations personnelles ont été mises à jour.');
+    } catch {
+      setProfileError("Erreur réseau lors de la mise à jour du profil.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
   function handleNavClick(e, targetRoute) {
     e.preventDefault();
     navigate(targetRoute);
@@ -823,7 +912,15 @@ export default function App() {
                   className="nav-btn-primary"
                   onClick={(e) => handleNavClick(e, 'services')}
                 >
-                  Mon espace ({session.displayName})
+                  Mon espace
+                </a>
+                <a
+                  href="/profil"
+                  className="nav-profile-link"
+                  onClick={(e) => handleNavClick(e, 'profile')}
+                  title="Voir et modifier mes informations personnelles"
+                >
+                  👤 {session.displayName} · Mon profil
                 </a>
                 <button type="button" className="nav-btn-ghost" onClick={handleLogout}>
                   Déconnexion
@@ -1131,6 +1228,131 @@ export default function App() {
     );
   }
 
+  // 2 bis. Page Profil utilisateur (/profil)
+  if (route === 'profile' && session?.token) {
+
+    return (
+      <div className="page">
+        <main className="card profile-card">
+          <div className="profile-top-links">
+            <a href="/services" className="back-link" onClick={(e) => handleNavClick(e, 'services')}>
+              ← Retour aux annonces
+            </a>
+            <a href="/" className="back-link" onClick={(e) => handleNavClick(e, 'home')}>
+              Accueil
+            </a>
+          </div>
+
+          <header className="header">
+            <div>
+              <h1>Mes informations personnelles</h1>
+              <p className="subtitle">
+                Compte <strong>@{session.username}</strong>{' '}
+                <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
+                  {ROLE_LABELS[userRole] || userRole}
+                </span>
+              </p>
+            </div>
+            <button type="button" className="logout-btn" onClick={handleLogout}>
+              Déconnexion
+            </button>
+          </header>
+
+          <div className="profile-summary">
+            <div>
+              <span>Identifiant</span>
+              <strong>@{session.username}</strong>
+            </div>
+            <div>
+              <span>Rôle</span>
+              <strong>{ROLE_LABELS[userRole] || userRole}</strong>
+            </div>
+            <div>
+              <span>Email actuel</span>
+              <strong>{session.email || 'Non renseigné'}</strong>
+            </div>
+            <div>
+              <span>Téléphone actuel</span>
+              <strong>{session.phone || 'Non renseigné'}</strong>
+            </div>
+          </div>
+
+          {profileError && <div className="alert">{profileError}</div>}
+          {profileSuccess && <div className="success-alert">{profileSuccess}</div>}
+
+          <form className="auth-form" onSubmit={handleUpdateProfile}>
+            <label className="field">
+              <span>Nom affiché</span>
+              <input
+                type="text"
+                value={profileDisplayName}
+                onChange={(e) => setProfileDisplayName(e.target.value)}
+                placeholder="ex. Alice Martin"
+                required
+                disabled={profileSaving}
+              />
+            </label>
+
+            <label className="field">
+              <span>Email (unique) *</span>
+              <input
+                type="email"
+                value={profileEmail}
+                onChange={(e) => setProfileEmail(e.target.value)}
+                placeholder="ex. alice@exemple.fr"
+                required
+                disabled={profileSaving}
+              />
+            </label>
+
+            <label className="field">
+              <span>Téléphone (unique) *</span>
+              <input
+                type="tel"
+                value={profilePhone}
+                onChange={(e) => setProfilePhone(e.target.value)}
+                placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                required
+                disabled={profileSaving}
+              />
+            </label>
+
+            <div className="password-box">
+              <h3>Changer mon mot de passe (optionnel)</h3>
+              <label className="field">
+                <span>Mot de passe actuel</span>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Laisser vide pour ne pas changer"
+                  autoComplete="current-password"
+                  disabled={profileSaving}
+                />
+              </label>
+              <label className="field">
+                <span>Nouveau mot de passe</span>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="4 caractères minimum"
+                  autoComplete="new-password"
+                  minLength={newPassword ? 4 : undefined}
+                  disabled={profileSaving}
+                />
+              </label>
+            </div>
+
+            <button type="submit" className="primary-btn" disabled={profileSaving}>
+              {profileSaving ? 'Enregistrement...' : 'Enregistrer mes informations'}
+            </button>
+          </form>
+        </main>
+      </div>
+    );
+  }
+
   // 3. Plateforme de Services (/services)
   const myUsername = session?.username;
   const openCount = services.filter((s) => s.status === 'OPEN').length;
@@ -1201,6 +1423,14 @@ export default function App() {
                     {showForm ? 'Fermer le formulaire' : '+ Déposer une annonce'}
                   </button>
                 )}
+                <a
+                  href="/profil"
+                  className="profile-header-link"
+                  onClick={(e) => handleNavClick(e, 'profile')}
+                  title="Modifier mes informations personnelles"
+                >
+                  👤 {session.displayName} · Mon profil
+                </a>
                 <button type="button" className="logout-btn" onClick={handleLogout}>
                   Déconnexion
                 </button>
