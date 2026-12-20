@@ -12,4 +12,5 @@ public interface ServiceListingRepository extends JpaRepository<ServiceListing, 
     List<ServiceListing> findByPublisherOrderByCreatedAtDesc(AppUser publisher);
     List<ServiceListing> findByClientOrderByCreatedAtDesc(AppUser client);
     Optional<ServiceListing> findByIdAndPublisher(Long id, AppUser publisher);
+    boolean existsByTitleIgnoreCase(String title);
 }

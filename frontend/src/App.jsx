@@ -1011,7 +1011,7 @@ export default function App() {
             </p>
           ) : (
             <div className="home-listings-grid">
-              {services.slice(0, 6).map((service) => (
+              {services.slice(0, 9).map((service) => (
                 <article
                   key={service.id}
                   className="home-listing-card"
