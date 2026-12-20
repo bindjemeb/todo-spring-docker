@@ -5,7 +5,7 @@
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  background: linear-gradient(135deg, #0d9488 0%, #0891b2 55%, #0e7490 100%);
   color: #0f172a;
   min-height: 100vh;
 }
@@ -1131,6 +1131,14 @@ body {
 }
 
 /* Landing / Page de présentation (compacte pour valoriser les annonces) */
+.landing-backdrop {
+  min-height: 100vh;
+  width: 100%;
+  background:
+    linear-gradient(135deg, rgba(13, 148, 136, 0.72) 0%, rgba(8, 145, 178, 0.76) 55%, rgba(14, 116, 144, 0.84) 100%),
+    url('/africa-bg.jpg') center center / cover no-repeat fixed;
+}
+
 .landing-page {
   min-height: 100vh;
   max-width: 1120px;
@@ -1227,9 +1235,9 @@ body {
   padding: 3px 10px;
   font-size: 0.72rem;
   font-weight: 600;
-  color: #93c5fd;
-  background: rgba(37, 99, 235, 0.2);
-  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: #ecfeff;
+  background: rgba(8, 51, 68, 0.42);
+  border: 1px solid rgba(165, 243, 252, 0.45);
   border-radius: 999px;
   margin-bottom: 10px;
 }
@@ -1245,7 +1253,7 @@ body {
   margin: 0 0 14px;
   font-size: 0.88rem;
   line-height: 1.45;
-  color: #cbd5e1;
+  color: #ecfeff;
 }
 
 .hero-actions {
@@ -1293,8 +1301,9 @@ body {
 }
 
 .feature-card {
-  background: rgba(30, 41, 59, 0.7);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(8, 51, 68, 0.45);
+  border: 1px solid rgba(165, 243, 252, 0.28);
+  backdrop-filter: blur(4px);
   border-radius: 10px;
   padding: 12px 14px;
 }

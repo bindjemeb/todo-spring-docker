@@ -793,7 +793,8 @@ export default function App() {
   // 1. Page de présentation (Accueil)
   if (route === 'home') {
     return (
-      <div className="landing-page">
+      <div className="landing-backdrop">
+        <div className="landing-page">
         <nav className="navbar">
           <a href="/" className="brand" onClick={(e) => handleNavClick(e, 'home')}>
             <span className="brand-dot" />
@@ -967,6 +968,7 @@ export default function App() {
             </a>
           </div>
         </footer>
+        </div>
       </div>
     );
   }
