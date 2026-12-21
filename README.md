@@ -14,8 +14,19 @@ docker compose up -d --build --force-recreate
 
 - **Page de présentation & Catalogue React** : `http://localhost:3000`
 - **Page de connexion** : `http://localhost:3000/connexion`
-- **Interface Swagger UI** : `http://localhost:8080/swagger-ui.html`
+- **Interface Swagger UI (ADMIN uniquement)** : `http://localhost:3000/swagger-ui.html`
+- **Grafana (Logs centralisés Loki + Alloy)** : `http://localhost:3001` *(identifiants : `admin` / `admin`)*
+- **Interface Grafana Alloy (pipeline de collecte)** : `http://localhost:12345`
 - **API Services** : `http://localhost:8080/api/services`
+
+## Logs centralisés avec Grafana + Loki + Grafana Alloy
+
+Les logs des conteneurs **Spring Boot (`app`)**, **React/Nginx (`frontend`)** et **PostgreSQL (`db`)** sont collectés automatiquement par **Grafana Alloy**, indexés par **Loki** et visualisables dans **Grafana** (`http://localhost:3001`) :
+- Un dashboard **« Services Hub — Logs & Requêtes »** est chargé automatiquement dès la connexion.
+- Exemples de requêtes LogQL dans **Explore → Loki** :
+  - `{service="app"} |= "[HTTP]"` — toutes les requêtes API Spring Boot (méthode, statut, durée, utilisateur)
+  - `{service="app"} |~ "ERROR|WARN"` — erreurs et avertissements Spring Boot
+  - `{service="db"}` — logs PostgreSQL
 
 ## Rôles et permissions
 

@@ -1107,14 +1107,24 @@ export default function App() {
           </a>
           <div className="nav-links">
             {isAdmin && (
-              <a
-                href="/swagger-ui.html"
-                className="nav-link"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Swagger API ↗
-              </a>
+              <>
+                <a
+                  href="/swagger-ui.html"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Swagger API ↗
+                </a>
+                <a
+                  href="http://localhost:3001/d/services-hub-logs"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Grafana Logs ↗
+                </a>
+              </>
             )}
             {session?.token ? (
               <>
@@ -2042,14 +2052,24 @@ export default function App() {
               Accueil &amp; Catalogue
             </a>
             {isAdmin && (
-              <a
-                className="swagger-link"
-                href="/swagger-ui.html"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Swagger API ↗
-              </a>
+              <>
+                <a
+                  className="swagger-link"
+                  href="/swagger-ui.html"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Swagger API ↗
+                </a>
+                <a
+                  className="swagger-link"
+                  href="http://localhost:3001/d/services-hub-logs"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Grafana Logs ↗
+                </a>
+              </>
             )}
             {session?.token ? (
               <>

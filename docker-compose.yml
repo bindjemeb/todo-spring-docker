@@ -2,6 +2,8 @@ services:
   db:
     image: postgres:16-alpine
     container_name: todo-postgres
+    labels:
+      logging: "alloy"
     environment:
       POSTGRES_DB: tododb
       POSTGRES_USER: postgres
@@ -19,6 +21,8 @@ services:
   app:
     build: .
     container_name: todo-springboot
+    labels:
+      logging: "alloy"
     ports:
       - "8080:8080"
     environment:
@@ -32,10 +36,55 @@ services:
   frontend:
     build: ./frontend
     container_name: todo-frontend
+    labels:
+      logging: "alloy"
     ports:
       - "3000:80"
     depends_on:
       - app
 
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: todo-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./observability/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+
+  alloy:
+    image: grafana/alloy:v1.5.1
+    container_name: todo-alloy
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    ports:
+      - "12345:12345"
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: todo-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/services-hub-logs.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - loki
+
 volumes:
   postgres_data:
+  loki_data:
+  grafana_data:

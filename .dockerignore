@@ -4,3 +4,4 @@ target/
 *.iml
 README.md
 frontend/
+observability/
