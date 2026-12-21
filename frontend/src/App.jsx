@@ -96,6 +96,7 @@ export default function App() {
   // Messaging state (Client <-> Producteur)
   const [conversations, setConversations] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [dismissedUnreadCount, setDismissedUnreadCount] = useState(0);
   const [activeConv, setActiveConv] = useState(null);
   // activeConv: { serviceId, serviceTitle, serviceStatus, publisherUsername, publisherDisplayName, clientUsername, clientDisplayName }
   const [threadMessages, setThreadMessages] = useState([]);
@@ -175,6 +176,7 @@ export default function App() {
     setAdminUsers([]);
     setConversations([]);
     setUnreadCount(0);
+    setDismissedUnreadCount(0);
     setActiveConv(null);
     setThreadMessages([]);
     setMessageDraft('');
@@ -450,6 +452,74 @@ export default function App() {
     } finally {
       setSendingMessage(false);
     }
+  }
+
+  // Vérification automatique des nouveaux messages toutes les 10 secondes sur tout le site
+  useEffect(() => {
+    if (!session?.token) return undefined;
+    loadUnreadCount();
+    const timer = setInterval(() => {
+      loadUnreadCount();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [session?.token]);
+
+  // Met à jour le titre de l'onglet du navigateur et réinitialise l'état masqué si tout est lu
+  useEffect(() => {
+    if (unreadCount === 0 && dismissedUnreadCount !== 0) {
+      setDismissedUnreadCount(0);
+    }
+    document.title =
+      unreadCount > 0
+        ? `(${unreadCount}) Services Hub — Annonces & Réservations`
+        : 'Services Hub — Annonces & Réservations';
+  }, [unreadCount, dismissedUnreadCount]);
+
+  function openInbox() {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    setShowForm(false);
+    setActiveTab('messages');
+    navigate('services');
+    loadConversations();
+  }
+
+  function renderMessageNotificationToast() {
+    if (
+      !session?.token ||
+      unreadCount <= 0 ||
+      unreadCount <= dismissedUnreadCount ||
+      (route === 'services' && activeTab === 'messages')
+    ) {
+      return null;
+    }
+
+    return (
+      <div className="msg-toast" role="status" aria-live="polite">
+        <div className="msg-toast-icon">🔔</div>
+        <div className="msg-toast-text">
+          <strong>
+            {unreadCount === 1
+              ? '1 nouveau message non lu'
+              : `${unreadCount} nouveaux messages non lus`}
+          </strong>
+          <span>Consultez votre messagerie pour répondre.</span>
+        </div>
+        <button type="button" className="msg-toast-btn" onClick={openInbox}>
+          Ouvrir
+        </button>
+        <button
+          type="button"
+          className="msg-toast-close"
+          aria-label="Fermer la notification"
+          onClick={() => setDismissedUnreadCount(unreadCount)}
+        >
+          ×
+        </button>
+      </div>
+    );
   }
 
   useEffect(() => {
@@ -1048,6 +1118,16 @@ export default function App() {
             )}
             {session?.token ? (
               <>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    className="notif-bell-btn"
+                    onClick={openInbox}
+                    title="Ouvrir mes messages non lus"
+                  >
+                    🔔 <span className="unread-pill">{unreadCount}</span>
+                  </button>
+                )}
                 <a
                   href="/services"
                   className="nav-btn-primary"
@@ -1302,6 +1382,8 @@ export default function App() {
         </footer>
         </div>
 
+        {renderMessageNotificationToast()}
+
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
             <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
@@ -1377,6 +1459,16 @@ export default function App() {
             <div className="header-actions">
               {session?.token ? (
                 <>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      className="notif-bell-btn light"
+                      onClick={openInbox}
+                      title="Ouvrir mes messages non lus"
+                    >
+                      🔔 <span className="unread-pill">{unreadCount}</span>
+                    </button>
+                  )}
                   <a
                     href="/services"
                     className="secondary-link"
@@ -1562,6 +1654,8 @@ export default function App() {
             </div>
           )}
         </main>
+
+        {renderMessageNotificationToast()}
 
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
@@ -1887,6 +1981,7 @@ export default function App() {
             </button>
           </form>
         </main>
+        {renderMessageNotificationToast()}
       </div>
     );
   }
@@ -2640,6 +2735,8 @@ export default function App() {
           </>
         )}
       </main>
+
+      {renderMessageNotificationToast()}
 
       {lightbox && (
         <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
