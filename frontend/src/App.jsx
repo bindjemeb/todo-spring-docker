@@ -943,14 +943,6 @@ export default function App() {
                 >
                   Mon espace
                 </a>
-                <a
-                  href="/profil"
-                  className="nav-profile-link"
-                  onClick={(e) => handleNavClick(e, 'profile')}
-                  title="Voir et modifier mes informations personnelles"
-                >
-                  👤 {session.displayName} · Mon profil
-                </a>
                 <button type="button" className="nav-btn-ghost" onClick={handleLogout}>
                   Déconnexion
                 </button>
@@ -977,7 +969,6 @@ export default function App() {
         </nav>
 
         <section className="hero">
-          <span className="hero-badge">Rôles Admin • Déposeur d&apos;annonce • Client</span>
           <h1>Proposez vos services ou réservez ceux dont vous avez besoin.</h1>
           <p className="hero-text">
             Inscrivez-vous en tant que <strong>Déposeur d&apos;annonce</strong> pour publier vos
