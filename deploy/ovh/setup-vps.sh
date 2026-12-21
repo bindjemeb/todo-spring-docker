@@ -36,6 +36,9 @@ if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sh
 fi
 systemctl enable --now docker
+if [[ -n "${SUDO_USER:-}" ]]; then
+  usermod -aG docker "$SUDO_USER" || true
+fi
 
 echo "==> [4/6] Configuration du pare-feu UFW (SSH 22 + HTTP 80 + HTTPS 443 uniquement)..."
 ufw allow OpenSSH
@@ -68,6 +71,7 @@ if [[ ! -f .env.ovh ]]; then
   cp deploy/ovh/.env.ovh.example .env.ovh
   sed -i "s|^DOMAIN=.*|DOMAIN=${DOMAIN}|" .env.ovh
   sed -i "s|^GRAFANA_DOMAIN=.*|GRAFANA_DOMAIN=grafana.${DOMAIN}|" .env.ovh
+  sed -i "s|^PORTAINER_DOMAIN=.*|PORTAINER_DOMAIN=portainer.${DOMAIN}|" .env.ovh
   sed -i "s|^ACME_EMAIL=.*|ACME_EMAIL=${ACME_EMAIL}|" .env.ovh
   sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${PG_PASS}|" .env.ovh
   sed -i "s|^APP_JWT_SECRET=.*|APP_JWT_SECRET=${JWT_SEC}|" .env.ovh
@@ -82,6 +86,7 @@ if [[ ! -f .env.ovh ]]; then
   echo "----------------------------------------------------------------------"
   echo " Site public  : https://${DOMAIN}"
   echo " Grafana      : https://grafana.${DOMAIN}"
+  echo " Portainer    : https://portainer.${DOMAIN} (créez votre compte admin à la 1re visite)"
   echo " Admin App    : admin / ${ADMIN_PASS}"
   echo " Admin Grafana: admin / ${GRAFANA_PASS}"
   echo "======================================================================"

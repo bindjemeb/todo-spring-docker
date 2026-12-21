@@ -8,10 +8,11 @@ Ce dossier contient toute la configuration prête pour déployer **Services Hub*
 
 1. **Un VPS OVHcloud** (recommandé : **VPS Starter ou Value — 2 vCPU / 4 Go RAM minimum**, OS **Ubuntu 24.04 LTS** ou **Debian 12**).
 2. **Un nom de domaine** (ex. `votre-domaine.fr`) géré dans votre espace client OVH.
-3. **Zone DNS OVH** — Ajoutez 3 enregistrements **`A`** pointant vers l’adresse IPv4 publique de votre VPS :
+3. **Zone DNS OVH** — Ajoutez 4 enregistrements **`A`** pointant vers l’adresse IPv4 publique de votre VPS :
    - `@` (`votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
    - `www` (`www.votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
    - `grafana` (`grafana.votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
+   - `portainer` (`portainer.votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
 
 ---
 
@@ -66,6 +67,7 @@ Caddy génère automatiquement les certificats SSL/TLS **Let's Encrypt** en quel
 | **Site & Catalogue** | `https://votre-domaine.fr` | HTTPS automatique (Caddy) |
 | **Swagger API** | `https://votre-domaine.fr/swagger-ui.html` | Réservé au rôle `ADMIN` |
 | **Grafana (Logs + Métriques)** | `https://grafana.votre-domaine.fr` | Identifiants `.env.ovh` |
+| **Portainer (Gestion visuelle Docker)** | `https://portainer.votre-domaine.fr` | Mot de passe admin à créer à la 1re ouverture *(sous 5 min après démarrage)* |
 | **PostgreSQL / Spring Boot / Loki / Prometheus** | *Non exposés sur Internet* | Réseau Docker interne uniquement |
 
 ---

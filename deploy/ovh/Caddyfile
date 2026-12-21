@@ -35,3 +35,15 @@ www.{$DOMAIN} {
 
     reverse_proxy grafana:3000
 }
+
+{$PORTAINER_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    reverse_proxy portainer:9000
+}

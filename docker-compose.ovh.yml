@@ -10,6 +10,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
       GRAFANA_DOMAIN: ${GRAFANA_DOMAIN}
+      PORTAINER_DOMAIN: ${PORTAINER_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL}
     volumes:
       - ./deploy/ovh/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -18,6 +19,7 @@ services:
     depends_on:
       - frontend
       - grafana
+      - portainer
 
   db:
     image: postgres:16-alpine
@@ -137,6 +139,14 @@ services:
       - loki
       - prometheus
 
+  portainer:
+    image: portainer/portainer-ce:2.21.4-alpine
+    container_name: todo-portainer
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+
 volumes:
   caddy_data:
   caddy_config:
@@ -144,3 +154,4 @@ volumes:
   loki_data:
   prometheus_data:
   grafana_data:
+  portainer_data:
