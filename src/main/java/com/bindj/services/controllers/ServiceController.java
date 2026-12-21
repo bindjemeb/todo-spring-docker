@@ -5,9 +5,12 @@ import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
+import com.bindj.services.payments.StripePaymentService;
 import com.bindj.services.repositories.CategoryRepository;
+import com.bindj.services.repositories.PaymentTransactionRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.ServiceReviewRepository;
 import com.bindj.services.repositories.TransactionMessageRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -36,6 +39,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -57,17 +61,23 @@ public class ServiceController {
     private final ServicePhotoRepository photoRepository;
     private final CategoryRepository categoryRepository;
     private final TransactionMessageRepository messageRepository;
+    private final ServiceReviewRepository reviewRepository;
+    private final PaymentTransactionRepository paymentRepository;
 
     public ServiceController(
             ServiceListingRepository repository,
             ServicePhotoRepository photoRepository,
             CategoryRepository categoryRepository,
-            TransactionMessageRepository messageRepository
+            TransactionMessageRepository messageRepository,
+            ServiceReviewRepository reviewRepository,
+            PaymentTransactionRepository paymentRepository
     ) {
         this.repository = repository;
         this.photoRepository = photoRepository;
         this.categoryRepository = categoryRepository;
         this.messageRepository = messageRepository;
+        this.reviewRepository = reviewRepository;
+        this.paymentRepository = paymentRepository;
     }
 
     public record CreateServiceRequest(
@@ -89,9 +99,15 @@ public class ServiceController {
             Instant createdAt,
             String publisherUsername,
             String publisherDisplayName,
+            boolean publisherPro,
             String clientUsername,
             String clientDisplayName,
-            List<String> photoUrls
+            List<String> photoUrls,
+            boolean featured,
+            Instant featuredUntil,
+            Double providerRating,
+            long providerReviewCount,
+            boolean hasReview
     ) {}
 
     private ServiceDto toDto(ServiceListing s) {
@@ -99,6 +115,11 @@ public class ServiceController {
                 .stream()
                 .map(photoId -> "/api/services/photos/" + photoId)
                 .toList();
+
+        Double rawAvg = reviewRepository.findAverageRatingByProviderId(s.getPublisher().getId());
+        Double roundedAvg = rawAvg != null ? Math.round(rawAvg * 10.0) / 10.0 : null;
+        long reviewCount = reviewRepository.countByProviderId(s.getPublisher().getId());
+        boolean hasReview = reviewRepository.existsByServiceListingId(s.getId());
 
         return new ServiceDto(
                 s.getId(),
@@ -111,17 +132,25 @@ public class ServiceController {
                 s.getCreatedAt(),
                 s.getPublisher().getUsername(),
                 s.getPublisher().getDisplayName(),
+                s.getPublisher().isPro(),
                 s.getClient() != null ? s.getClient().getUsername() : null,
                 s.getClient() != null ? s.getClient().getDisplayName() : null,
-                photoUrls
+                photoUrls,
+                s.isFeatured(),
+                s.getFeaturedUntil(),
+                roundedAvg,
+                reviewCount,
+                hasReview
         );
     }
 
     @GetMapping
-    @Operation(summary = "Lister toutes les annonces de services")
+    @Operation(summary = "Lister toutes les annonces de services (les annonces « À la une » en premier)")
     public List<ServiceDto> findAll() {
         return repository.findAllByOrderByCreatedAtDesc()
                 .stream()
+                .sorted(Comparator.comparing(ServiceListing::isFeatured).reversed()
+                        .thenComparing(ServiceListing::getCreatedAt, Comparator.reverseOrder()))
                 .map(this::toDto)
                 .toList();
     }
@@ -163,6 +192,20 @@ public class ServiceController {
     @ApiResponse(responseCode = "201", description = "Annonce de service publiée")
     public ServiceDto create(@RequestBody CreateServiceRequest req, Authentication authentication) {
         AppUser publisher = (AppUser) authentication.getPrincipal();
+
+        if (!publisher.isPro()) {
+            long activeAds = repository.countByPublisherAndStatusIn(
+                    publisher,
+                    List.of(ServiceStatus.OPEN, ServiceStatus.RESERVED)
+            );
+            if (activeAds >= StripePaymentService.FREE_MAX_ACTIVE_ADS) {
+                throw new ResponseStatusException(
+                        HttpStatus.PAYMENT_REQUIRED,
+                        "Limite du compte Gratuit atteinte (" + StripePaymentService.FREE_MAX_ACTIVE_ADS
+                                + " annonces actives max). Passez au Compte Pro pour publier en illimité !"
+                );
+            }
+        }
 
         String title = req.title() == null ? "" : req.title().trim();
         if (title.length() < 3) {
@@ -224,12 +267,20 @@ public class ServiceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez sélectionner au moins une photo.");
         }
 
+        int maxAllowedPhotos = currentUser.isPro()
+                ? StripePaymentService.PRO_MAX_PHOTOS
+                : StripePaymentService.FREE_MAX_PHOTOS;
+
         long existingCount = photoRepository.countByServiceListingId(id);
-        if (existingCount + files.size() > MAX_PHOTOS_PER_SERVICE) {
-            long remaining = Math.max(0, MAX_PHOTOS_PER_SERVICE - existingCount);
+        if (existingCount + files.size() > maxAllowedPhotos) {
+            long remaining = Math.max(0, maxAllowedPhotos - existingCount);
+            String upgradeMsg = currentUser.isPro()
+                    ? "Une annonce peut contenir au maximum " + maxAllowedPhotos + " photos (places restantes : " + remaining + ")."
+                    : "Compte Gratuit limité à " + maxAllowedPhotos + " photo par annonce. Passez au Compte Pro pour ajouter jusqu'à "
+                    + StripePaymentService.PRO_MAX_PHOTOS + " photos !";
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Une annonce peut contenir au maximum " + MAX_PHOTOS_PER_SERVICE + " photos (places restantes : " + remaining + ")."
+                    currentUser.isPro() ? HttpStatus.BAD_REQUEST : HttpStatus.PAYMENT_REQUIRED,
+                    upgradeMsg
             );
         }
 
@@ -390,6 +441,8 @@ public class ServiceController {
         ServiceListing listing = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
 
+        reviewRepository.deleteByServiceListingId(listing.getId());
+        paymentRepository.deleteByServiceListingId(listing.getId());
         messageRepository.deleteByServiceListingId(listing.getId());
         photoRepository.deleteByServiceListingId(listing.getId());
         repository.delete(listing);

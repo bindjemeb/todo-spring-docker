@@ -46,6 +46,9 @@ public class ServiceListing {
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
 
+    @Column
+    private Instant featuredUntil;
+
     @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "publisher_id", nullable = false)
     private AppUser publisher;
@@ -131,5 +134,17 @@ public class ServiceListing {
 
     public void setClient(AppUser client) {
         this.client = client;
+    }
+
+    public Instant getFeaturedUntil() {
+        return featuredUntil;
+    }
+
+    public void setFeaturedUntil(Instant featuredUntil) {
+        this.featuredUntil = featuredUntil;
+    }
+
+    public boolean isFeatured() {
+        return featuredUntil != null && featuredUntil.isAfter(Instant.now());
     }
 }

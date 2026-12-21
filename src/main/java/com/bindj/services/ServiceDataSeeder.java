@@ -4,12 +4,14 @@ import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.Category;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
+import com.bindj.services.entities.ServiceReview;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.ServiceReviewRepository;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.boot.CommandLineRunner;
@@ -49,6 +51,7 @@ public class ServiceDataSeeder implements CommandLineRunner {
     private final CategoryRepository categoryRepository;
     private final ServiceListingRepository serviceRepository;
     private final ServicePhotoRepository photoRepository;
+    private final ServiceReviewRepository reviewRepository;
     private final PasswordEncoder passwordEncoder;
 
     public ServiceDataSeeder(
@@ -56,12 +59,14 @@ public class ServiceDataSeeder implements CommandLineRunner {
             CategoryRepository categoryRepository,
             ServiceListingRepository serviceRepository,
             ServicePhotoRepository photoRepository,
+            ServiceReviewRepository reviewRepository,
             PasswordEncoder passwordEncoder
     ) {
         this.userRepository = userRepository;
         this.categoryRepository = categoryRepository;
         this.serviceRepository = serviceRepository;
         this.photoRepository = photoRepository;
+        this.reviewRepository = reviewRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -84,6 +89,12 @@ public class ServiceDataSeeder implements CommandLineRunner {
         AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", Role.PUBLISHER);
         AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", Role.PUBLISHER);
         AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", Role.CLIENT);
+
+        // Active le statut Pro sur Amina Diallo pour la démo
+        if (!p1.isPro()) {
+            p1.setProUntil(Instant.now().plus(30, ChronoUnit.DAYS));
+            userRepository.save(p1);
+        }
 
         List<AppUser> publishers = List.of(p1, p2, p3, p4);
 
@@ -209,6 +220,28 @@ public class ServiceDataSeeder implements CommandLineRunner {
                     && LEGACY_GENERIC_PHOTOS.contains(currentPhotos.get(0).getFileName().toLowerCase(Locale.ROOT))) {
                 photoRepository.delete(currentPhotos.get(0));
                 attachPhoto(existing, targetPhoto);
+            }
+
+            // Met 2 annonces de démo « À la une » si aucune n'est encore boostée
+            String lowerTitle = existing.getTitle().toLowerCase(Locale.ROOT);
+            if ((lowerTitle.equals("montage de meubles et fixation murale")
+                    || lowerTitle.equals("création de site vitrine moderne"))
+                    && !existing.isFeatured()) {
+                existing.setFeaturedUntil(Instant.now().plus(7, ChronoUnit.DAYS));
+                serviceRepository.save(existing);
+            }
+
+            // Ajoute un avis 5 étoiles de démo sur le service déjà terminé
+            if (existing.getStatus() == ServiceStatus.COMPLETED
+                    && existing.getClient() != null
+                    && !reviewRepository.existsByServiceListingId(existing.getId())) {
+                reviewRepository.save(new ServiceReview(
+                        existing,
+                        existing.getClient(),
+                        existing.getPublisher(),
+                        5,
+                        "Très pédagogue, ponctuelle et séances très efficaces ! Je recommande vivement."
+                ));
             }
         }
     }

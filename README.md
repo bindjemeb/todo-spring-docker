@@ -54,7 +54,27 @@ docker compose up -d --build --force-recreate
 - `GET /api/admin/users` — Lister les utilisateurs (`ADMIN`)
 - `PATCH /api/admin/users/{id}/role` — Changer le rôle d'un utilisateur (`ADMIN`)
 - `DELETE /api/admin/users/{id}` — Supprimer un utilisateur (`ADMIN`)
+- `GET /api/reviews/provider/{username}` — Note moyenne et avis d'un prestataire (public)
+- `POST /api/reviews/service/{id}` — Publier un avis 1–5 ★ sur un service terminé (Client ou `ADMIN`)
+- `GET /api/payments/config` — Tarifs, limites Gratuit/Pro et statut Stripe
+- `POST /api/payments/checkout/pro` — Passer au **Compte Pro** (14,90 € / 30 jours)
+- `POST /api/payments/checkout/boost/{id}` — Booster une annonce **« ⭐ À la une »** (3,90 € / 7 jours)
+- `POST /api/payments/checkout/booking/{id}` — Payer & réserver un service via Stripe (10 % de commission plateforme)
+- `GET /api/payments/my-history` — Historique personnel des paiements
+- `GET /api/payments/admin/revenue` — Tableau de bord des revenus plateforme (`ADMIN`)
+- `POST /api/payments/webhook` — Webhook officiel Stripe (`checkout.session.completed`)
 - `GET /api/health` — Vérification de santé
+
+## Monétisation & Configuration Stripe
+
+- **Plan Gratuit vs Compte Pro (14,90 € / 30j)** :
+  - Gratuit : **2 annonces actives** (`OPEN`/`RESERVED`) et **1 photo** par annonce.
+  - Pro : **annonces illimitées**, **4 photos** par annonce et badge **`✨ PRO`** (`ADMIN` dispose toujours des privilèges Pro).
+- **Annonces « ⭐ À la une » (3,90 € / 7j)** : remontent automatiquement en tête du catalogue avec un encadré doré.
+- **Avis & Notes (1–5 ★)** : le client peut noter le prestataire une fois le service marqué **Terminé**.
+- **Mode Démo vs Stripe réel** :
+  - Sans clé configurée, un **mode démo local** s'affiche dans une fenêtre Stripe interactive pour tout tester immédiatement.
+  - Pour activer le vrai **Stripe Checkout**, définissez `STRIPE_SECRET_KEY` (ex. `sk_test_...`) et optionnellement `STRIPE_WEBHOOK_SECRET` (`whsec_...`) avant de lancer `docker compose up -d --build`.
 
 ## Arrêter le projet
 

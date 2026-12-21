@@ -11,6 +11,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.time.Instant;
+
 @Entity
 @Table(name = "users")
 public class AppUser {
@@ -38,6 +40,9 @@ public class AppUser {
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private Role role = Role.CLIENT;
+
+    @Column
+    private Instant proUntil;
 
     public AppUser() {
     }
@@ -108,5 +113,17 @@ public class AppUser {
 
     public void setRole(Role role) {
         this.role = role != null ? role : Role.CLIENT;
+    }
+
+    public Instant getProUntil() {
+        return proUntil;
+    }
+
+    public void setProUntil(Instant proUntil) {
+        this.proUntil = proUntil;
+    }
+
+    public boolean isPro() {
+        return getRole() == Role.ADMIN || (proUntil != null && proUntil.isAfter(Instant.now()));
     }
 }

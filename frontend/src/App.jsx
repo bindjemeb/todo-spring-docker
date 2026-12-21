@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react';
 const SERVICES_API = '/api/services';
 const CATEGORIES_API = '/api/categories';
 const MESSAGES_API = '/api/messages';
+const PAYMENTS_API = '/api/payments';
+const REVIEWS_API = '/api/reviews';
 const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
-const MAX_PHOTOS = 4;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PAGE_SIZE = 15;
 
@@ -21,6 +22,38 @@ const ROLE_LABELS = {
   PUBLISHER: "Déposeur d'annonce",
   CLIENT: 'Client',
 };
+
+const PAYMENT_TYPE_LABELS = {
+  PRO_SUBSCRIPTION: 'Compte Pro (30j)',
+  BOOST_LISTING: 'Boost À la une (7j)',
+  SERVICE_BOOKING: 'Réservation service',
+};
+
+const PAYMENT_STATUS_LABELS = {
+  PAID: 'Payé',
+  PENDING: 'En attente',
+  FAILED: 'Échoué',
+  CANCELED: 'Annulé',
+};
+
+function formatCents(cents) {
+  const num = Number(cents || 0) / 100;
+  return `${num.toFixed(2).replace('.', ',')} €`;
+}
+
+function formatShortDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+function renderStarIcons(rating) {
+  const full = Math.round(Number(rating) || 0);
+  return '★'.repeat(Math.max(0, Math.min(5, full))) + '☆'.repeat(Math.max(0, 5 - Math.min(5, full)));
+}
 
 function loadStoredSession() {
   try {
@@ -117,8 +150,36 @@ export default function App() {
   // Lightbox state: { urls: string[], index: number, title: string } | null
   const [lightbox, setLightbox] = useState(null);
 
+  // Monetization & Stripe state
+  const [paymentConfig, setPaymentConfig] = useState({
+    stripeConfigured: false,
+    proPriceCents: 1490,
+    boostPriceCents: 390,
+    commissionPercent: 10,
+    freeMaxActiveAds: 2,
+    freeMaxPhotos: 1,
+    proMaxPhotos: 4,
+  });
+  const [paymentBanner, setPaymentBanner] = useState('');
+  const [demoCheckout, setDemoCheckout] = useState(null);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [myPayments, setMyPayments] = useState([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [adminRevenue, setAdminRevenue] = useState(null);
+  const [adminRevenueLoading, setAdminRevenueLoading] = useState(false);
+
+  // Reviews state (/services/:id)
+  const [providerReviews, setProviderReviews] = useState(null);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+
   const userRole = session?.role || null;
   const isAdmin = userRole === 'ADMIN';
+  const isPro = Boolean(session?.pro || isAdmin);
+  const userMaxPhotos = isPro ? paymentConfig.proMaxPhotos || 4 : paymentConfig.freeMaxPhotos || 1;
   const canPublish = userRole === 'PUBLISHER' || isAdmin;
   const canBook = Boolean(session?.token);
 
@@ -174,6 +235,10 @@ export default function App() {
     setActiveTab('announcements');
     setShowForm(false);
     setAdminUsers([]);
+    setAdminRevenue(null);
+    setMyPayments([]);
+    setDemoCheckout(null);
+    setPaymentBanner('');
     setConversations([]);
     setUnreadCount(0);
     setDismissedUnreadCount(0);
@@ -200,7 +265,45 @@ export default function App() {
     return fallback;
   }
 
-  // Synchronise le rôle et le profil courant au chargement
+  async function refreshMe(tokenOverride = null) {
+    const token = tokenOverride || session?.token;
+    if (!token) return;
+    try {
+      const res = await fetch(`${AUTH_API}/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        saveSession(null);
+        return;
+      }
+      if (!res.ok) return;
+      const profile = await res.json();
+      saveSession({
+        token,
+        username: profile.username,
+        displayName: profile.displayName || profile.username,
+        email: profile.email || '',
+        phone: profile.phone || '',
+        role: profile.role,
+        pro: Boolean(profile.pro),
+        proUntil: profile.proUntil || null,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  // Charge les tarifs & limites de monétisation
+  useEffect(() => {
+    fetch(`${PAYMENTS_API}/config`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (cfg) setPaymentConfig(cfg);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Synchronise le rôle, le statut Pro et le profil courant au chargement
   useEffect(() => {
     if (!session?.token) return;
     let cancelled = false;
@@ -218,7 +321,9 @@ export default function App() {
             profile.role !== session.role ||
             profile.displayName !== session.displayName ||
             (profile.email || '') !== (session.email || '') ||
-            (profile.phone || '') !== (session.phone || '')
+            (profile.phone || '') !== (session.phone || '') ||
+            Boolean(profile.pro) !== Boolean(session.pro) ||
+            (profile.proUntil || null) !== (session.proUntil || null)
           ) {
             saveSession({
               token: session.token,
@@ -227,6 +332,8 @@ export default function App() {
               email: profile.email || '',
               phone: profile.phone || '',
               role: profile.role,
+              pro: Boolean(profile.pro),
+              proUntil: profile.proUntil || null,
             });
           }
         }
@@ -235,6 +342,43 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, [session?.token]);
+
+  // Traitement du retour Stripe Checkout (?payment=success&session_id=...)
+  useEffect(() => {
+    if (!session?.token) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    const stripeSessionId = params.get('session_id');
+    if (!paymentState) return;
+
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (paymentState === 'canceled') {
+      setError('Paiement annulé. Aucun débit n’a été effectué.');
+      return;
+    }
+
+    if (paymentState === 'success' && stripeSessionId) {
+      setPaymentBusy(true);
+      fetch(`${PAYMENTS_API}/confirm?sessionId=${encodeURIComponent(stripeSessionId)}`, {
+        method: 'POST',
+        headers: authHeaders(),
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            setError(await extractErrorMessage(res, 'Impossible de confirmer le paiement Stripe.'));
+            return;
+          }
+          const tx = await res.json();
+          setPaymentBanner(`Paiement confirmé (${formatCents(tx.amountCents)}) : ${tx.description}`);
+          refreshMe();
+          loadServices();
+          loadMyPayments();
+        })
+        .catch(() => setError('Erreur réseau lors de la confirmation du paiement Stripe.'))
+        .finally(() => setPaymentBusy(false));
+    }
   }, [session?.token]);
 
   async function loadCategories() {
@@ -269,11 +413,236 @@ export default function App() {
       }
       const data = await res.json();
       setDetailService(data);
+      if (data?.publisherUsername) {
+        loadProviderReviews(data.publisherUsername);
+      }
     } catch {
       setDetailError("Impossible de contacter l'API Spring Boot.");
     } finally {
       setDetailLoading(false);
     }
+  }
+
+  async function loadProviderReviews(providerUsername) {
+    if (!providerUsername) return;
+    try {
+      setReviewsLoading(true);
+      const res = await fetch(`${REVIEWS_API}/provider/${encodeURIComponent(providerUsername)}`);
+      if (res.ok) {
+        setProviderReviews(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setReviewsLoading(false);
+    }
+  }
+
+  async function handleSubmitReview(e) {
+    e.preventDefault();
+    if (!session?.token || !detailService) return;
+    try {
+      setReviewSubmitting(true);
+      setReviewError('');
+      const res = await fetch(`${REVIEWS_API}/service/${detailService.id}`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }),
+      });
+      if (!res.ok) {
+        setReviewError(await extractErrorMessage(res, "Impossible d'enregistrer votre avis."));
+        return;
+      }
+      setReviewComment('');
+      setReviewRating(5);
+      setPaymentBanner('Merci ! Votre avis a bien été publié.');
+      loadServiceDetail(detailService.id);
+      loadServices();
+    } catch {
+      setReviewError("Erreur réseau lors de l'envoi de votre avis.");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  }
+
+  async function loadMyPayments() {
+    if (!session?.token) return;
+    try {
+      setPaymentsLoading(true);
+      const res = await fetch(`${PAYMENTS_API}/my-history`, { headers: authHeaders() });
+      if (res.ok) {
+        setMyPayments(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setPaymentsLoading(false);
+    }
+  }
+
+  async function loadAdminRevenue() {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminRevenueLoading(true);
+      const res = await fetch(`${PAYMENTS_API}/admin/revenue`, { headers: authHeaders() });
+      if (res.ok) {
+        setAdminRevenue(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAdminRevenueLoading(false);
+    }
+  }
+
+  async function startCheckout(endpoint) {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    try {
+      setPaymentBusy(true);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/${endpoint}`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (res.status === 401) {
+        saveSession(null);
+        navigate('login');
+        return;
+      }
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de démarrer le paiement.'));
+        return;
+      }
+      const checkout = await res.json();
+      if (!checkout.demoMode && checkout.checkoutUrl) {
+        window.location.href = checkout.checkoutUrl;
+        return;
+      }
+      setDemoCheckout(checkout);
+    } catch {
+      setError('Erreur réseau lors de la création de la session de paiement.');
+    } finally {
+      setPaymentBusy(false);
+    }
+  }
+
+  async function handleConfirmDemoPayment() {
+    if (!demoCheckout || !session?.token) return;
+    try {
+      setPaymentBusy(true);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/demo-confirm/${demoCheckout.transactionId}`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de confirmer le paiement.'));
+        return;
+      }
+      const tx = await res.json();
+      setDemoCheckout(null);
+      setPaymentBanner(`Paiement validé (${formatCents(tx.amountCents)}) : ${tx.description}`);
+      await refreshMe();
+      loadServices();
+      if (detailService?.id) {
+        loadServiceDetail(detailService.id);
+      }
+      if (activeTab === 'payments') {
+        loadMyPayments();
+      }
+      if (activeTab === 'admin' && isAdmin) {
+        loadAdminUsers();
+        loadAdminRevenue();
+      }
+    } catch {
+      setError('Erreur réseau lors de la confirmation du paiement.');
+    } finally {
+      setPaymentBusy(false);
+    }
+  }
+
+  function renderDemoCheckoutModal() {
+    if (!demoCheckout) return null;
+    const isBooking = demoCheckout.type === 'SERVICE_BOOKING';
+    return (
+      <div
+        className="modal-backdrop"
+        onClick={() => {
+          if (!paymentBusy) setDemoCheckout(null);
+        }}
+      >
+        <div className="stripe-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="stripe-modal-head">
+            <div>
+              <span className="stripe-pill">Stripe Checkout · Mode Démo local</span>
+              <h3>Confirmer le paiement</h3>
+            </div>
+            <button
+              type="button"
+              className="stripe-modal-close"
+              disabled={paymentBusy}
+              onClick={() => setDemoCheckout(null)}
+              aria-label="Fermer"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="stripe-summary">
+            <p className="stripe-desc">{demoCheckout.description}</p>
+            <div className="stripe-amount-row">
+              <span>Montant total</span>
+              <strong>{formatCents(demoCheckout.amountCents)}</strong>
+            </div>
+            {isBooking && (
+              <div className="stripe-fee-note">
+                Inclut {paymentConfig.commissionPercent}% de frais de plateforme (
+                {formatCents(demoCheckout.platformFeeCents)}) — protection de la réservation incluse.
+              </div>
+            )}
+          </div>
+
+          <div className="stripe-demo-card">
+            <div className="stripe-demo-card-row">
+              <span>Carte de test Stripe</span>
+              <code>4242 •••• •••• 4242</code>
+            </div>
+            <small>
+              Mode démo actif car <code>STRIPE_SECRET_KEY</code> n&apos;est pas configurée.
+              Ajoutez votre clé Stripe dans <code>docker-compose.yml</code> pour basculer sur le
+              vrai Stripe Checkout.
+            </small>
+          </div>
+
+          <div className="stripe-modal-actions">
+            <button
+              type="button"
+              className="logout-btn"
+              disabled={paymentBusy}
+              onClick={() => setDemoCheckout(null)}
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              className="stripe-pay-btn"
+              disabled={paymentBusy}
+              onClick={handleConfirmDemoPayment}
+            >
+              {paymentBusy
+                ? 'Validation en cours...'
+                : `💳 Payer ${formatCents(demoCheckout.amountCents)}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   useEffect(() => {
@@ -565,8 +934,15 @@ export default function App() {
   }, [route, activeTab, activeConv, session?.token]);
 
   useEffect(() => {
+    if (route === 'services' && activeTab === 'payments' && session?.token) {
+      loadMyPayments();
+    }
+  }, [route, activeTab, session?.token]);
+
+  useEffect(() => {
     if (route === 'services' && activeTab === 'admin' && isAdmin) {
       loadAdminUsers();
+      loadAdminRevenue();
     }
   }, [route, activeTab, isAdmin]);
 
@@ -615,6 +991,8 @@ export default function App() {
         email: data.email || '',
         phone: data.phone || '',
         role: nextRole,
+        pro: Boolean(data.pro),
+        proUntil: data.proUntil || null,
       });
       setUsername('');
       setEmail('');
@@ -642,9 +1020,13 @@ export default function App() {
     if (incoming.length === 0) return;
 
     setPhotoError('');
-    const remaining = MAX_PHOTOS - selectedPhotos.length;
+    const remaining = userMaxPhotos - selectedPhotos.length;
     if (remaining <= 0) {
-      setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+      setPhotoError(
+        isPro
+          ? `Maximum ${userMaxPhotos} photos par annonce.`
+          : `Compte Gratuit limité à ${userMaxPhotos} photo par annonce. Passez Pro pour ajouter jusqu'à ${paymentConfig.proMaxPhotos || 4} photos.`
+      );
       return;
     }
 
@@ -659,7 +1041,11 @@ export default function App() {
         continue;
       }
       if (accepted.length >= remaining) {
-        setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+        setPhotoError(
+          isPro
+            ? `Maximum ${userMaxPhotos} photos par annonce.`
+            : `Limite de ${userMaxPhotos} photo atteinte (Compte Gratuit). Passez Pro pour ${paymentConfig.proMaxPhotos || 4} photos.`
+        );
         break;
       }
       accepted.push({ file, previewUrl: URL.createObjectURL(file) });
@@ -1010,6 +1396,8 @@ export default function App() {
         email: updated.email || '',
         phone: updated.phone || '',
         role: updated.role || session.role,
+        pro: Boolean(updated.pro),
+        proUntil: updated.proUntil || null,
       });
       setCurrentPassword('');
       setNewPassword('');
@@ -1257,6 +1645,19 @@ export default function App() {
             </select>
           </div>
 
+          {paymentBanner && (
+            <div className="success-alert payment-banner">
+              <span>🎉 {paymentBanner}</span>
+              <button
+                type="button"
+                className="banner-close-btn"
+                onClick={() => setPaymentBanner('')}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="alert">
               <span>{error}</span>
@@ -1277,11 +1678,15 @@ export default function App() {
               <div className="home-listings-grid">
                 {paginatedHomeServices.map((service) => {
                 const isPub = session?.username && service.publisherUsername === session.username;
-                const busy = actionId === service.id;
+                const busy = actionId === service.id || paymentBusy;
                 const photos = service.photoUrls || [];
                 const extraCount = photos.length - 1;
+                const hasPrice = service.price !== null && service.price !== undefined && Number(service.price) > 0;
                 return (
-                  <article key={service.id} className="home-listing-card">
+                  <article
+                    key={service.id}
+                    className={`home-listing-card ${service.featured ? 'featured-card' : ''}`}
+                  >
                     {photos.length > 0 && (
                       <div
                         className="home-listing-thumb"
@@ -1300,9 +1705,12 @@ export default function App() {
                     )}
                     <div className="home-listing-body">
                       <div className="home-listing-top">
-                        <span className={`status-badge status-${service.status.toLowerCase()}`}>
-                          {STATUS_LABELS[service.status] || service.status}
-                        </span>
+                        <div className="badge-cluster">
+                          {service.featured && <span className="featured-badge">⭐ À la une</span>}
+                          <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                            {STATUS_LABELS[service.status] || service.status}
+                          </span>
+                        </div>
                         <span className="home-listing-price">
                           {service.price !== null && service.price !== undefined
                             ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
@@ -1331,6 +1739,12 @@ export default function App() {
                       <div className="home-listing-footer">
                         <span className="home-listing-pub">
                           Par <strong>{service.publisherDisplayName}</strong>
+                          {service.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                          {service.providerRating != null && (
+                            <span className="rating-pill" title="Note moyenne du prestataire">
+                              ★ {Number(service.providerRating).toFixed(1)} ({service.providerReviewCount})
+                            </span>
+                          )}
                           {isPub && <span className="me-pill">Vous</span>}
                         </span>
                         <div className="home-listing-actions">
@@ -1355,14 +1769,25 @@ export default function App() {
                             </button>
                           )}
                           {session?.token && service.status === 'OPEN' && !isPub && canBook && (
-                            <button
-                              type="button"
-                              className="book-btn"
-                              disabled={busy}
-                              onClick={() => handleServiceAction(service.id, 'book')}
-                            >
-                              {busy ? '...' : 'Réserver'}
-                            </button>
+                            hasPrice ? (
+                              <button
+                                type="button"
+                                className="stripe-inline-btn"
+                                disabled={busy}
+                                onClick={() => startCheckout(`checkout/booking/${service.id}`)}
+                              >
+                                {busy ? '...' : '💳 Payer & Réserver'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="book-btn"
+                                disabled={busy}
+                                onClick={() => handleServiceAction(service.id, 'book')}
+                              >
+                                {busy ? '...' : 'Réserver'}
+                              </button>
+                            )
                           )}
                           {session?.token && isAdmin && (
                             <button
@@ -1409,6 +1834,7 @@ export default function App() {
         </div>
 
         {renderMessageNotificationToast()}
+        {renderDemoCheckoutModal()}
 
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
@@ -1527,6 +1953,19 @@ export default function App() {
             </div>
           </div>
 
+          {paymentBanner && (
+            <div className="success-alert payment-banner">
+              <span>🎉 {paymentBanner}</span>
+              <button
+                type="button"
+                className="banner-close-btn"
+                onClick={() => setPaymentBanner('')}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {error && <div className="alert">{error}</div>}
 
           {detailLoading ? (
@@ -1569,6 +2008,14 @@ export default function App() {
 
               <div className="detail-header-row">
                 <div className="service-meta">
+                  {detailService.featured && (
+                    <span className="featured-badge">
+                      ⭐ À la une
+                      {detailService.featuredUntil
+                        ? ` jusqu'au ${formatShortDate(detailService.featuredUntil)}`
+                        : ''}
+                    </span>
+                  )}
                   <span className={`status-badge status-${detailService.status.toLowerCase()}`}>
                     {STATUS_LABELS[detailService.status] || detailService.status}
                   </span>
@@ -1597,6 +2044,13 @@ export default function App() {
                   <span>Déposeur d&apos;annonce</span>
                   <strong>
                     {detailService.publisherDisplayName} (@{detailService.publisherUsername})
+                    {detailService.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                    {detailService.providerRating != null && (
+                      <span className="rating-pill">
+                        ★ {Number(detailService.providerRating).toFixed(1)} (
+                        {detailService.providerReviewCount} avis)
+                      </span>
+                    )}
                     {isPub && <span className="me-pill">Vous</span>}
                   </strong>
                 </div>
@@ -1629,20 +2083,54 @@ export default function App() {
                     <button
                       type="button"
                       className="contact-btn"
-                      disabled={busy}
+                      disabled={busy || paymentBusy}
                       onClick={() => openMessagingForService(detailService)}
                     >
                       💬 Contacter le producteur
                     </button>
                   )}
                   {detailService.status === 'OPEN' && !isPub && canBook && (
+                    <>
+                      {detailService.price !== null &&
+                        detailService.price !== undefined &&
+                        Number(detailService.price) > 0 && (
+                          <button
+                            type="button"
+                            className="stripe-inline-btn"
+                            disabled={busy || paymentBusy}
+                            onClick={() => startCheckout(`checkout/booking/${detailService.id}`)}
+                          >
+                            {paymentBusy
+                              ? 'Préparation...'
+                              : `💳 Payer & Réserver (${Number(detailService.price)
+                                  .toFixed(2)
+                                  .replace(/\.00$/, '')} €)`}
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className="book-btn"
+                        disabled={busy || paymentBusy}
+                        onClick={() => handleServiceAction(detailService.id, 'book')}
+                      >
+                        {busy
+                          ? 'Réservation...'
+                          : detailService.price > 0
+                          ? 'Réserver (paiement sur place)'
+                          : 'Réserver ce service'}
+                      </button>
+                    </>
+                  )}
+                  {detailService.status === 'OPEN' && (isPub || isAdmin) && (
                     <button
                       type="button"
-                      className="book-btn"
-                      disabled={busy}
-                      onClick={() => handleServiceAction(detailService.id, 'book')}
+                      className="boost-btn"
+                      disabled={busy || paymentBusy}
+                      onClick={() => startCheckout(`checkout/boost/${detailService.id}`)}
                     >
-                      {busy ? 'Réservation...' : 'Réserver ce service'}
+                      {detailService.featured
+                        ? `⭐ Prolonger « À la une » (+7j · ${formatCents(paymentConfig.boostPriceCents)})`
+                        : `🚀 Booster « À la une » (${formatCents(paymentConfig.boostPriceCents)} / 7j)`}
                     </button>
                   )}
                   {detailService.status === 'RESERVED' && (isPub || isCli || isAdmin) && (
@@ -1677,11 +2165,97 @@ export default function App() {
                   )}
                 </div>
               )}
+
+              {/* Section Avis & Notes sur le prestataire */}
+              <section className="reviews-section">
+                <div className="reviews-head">
+                  <h2>⭐ Avis sur {detailService.publisherDisplayName}</h2>
+                  {providerReviews && providerReviews.reviewCount > 0 ? (
+                    <div className="reviews-avg-badge">
+                      <span className="stars-gold">
+                        {renderStarIcons(providerReviews.averageRating)}
+                      </span>
+                      <strong>{Number(providerReviews.averageRating).toFixed(1)}/5</strong>
+                      <span>({providerReviews.reviewCount} avis)</span>
+                    </div>
+                  ) : (
+                    <span className="reviews-muted">Aucun avis pour le moment</span>
+                  )}
+                </div>
+
+                {session?.token &&
+                  detailService.status === 'COMPLETED' &&
+                  !detailService.hasReview &&
+                  (isCli || isAdmin) && (
+                    <form className="review-form" onSubmit={handleSubmitReview}>
+                      <h3>Laisser un avis sur cette prestation</h3>
+                      {reviewError && <div className="alert">{reviewError}</div>}
+                      <div className="star-picker" role="radiogroup" aria-label="Note sur 5 étoiles">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            type="button"
+                            key={star}
+                            className={`star-pick-btn ${star <= reviewRating ? 'active' : ''}`}
+                            onClick={() => setReviewRating(star)}
+                            disabled={reviewSubmitting}
+                          >
+                            ★
+                          </button>
+                        ))}
+                        <span className="star-pick-label">{reviewRating} / 5</span>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={reviewComment}
+                        onChange={(e) => setReviewComment(e.target.value)}
+                        placeholder="Partagez votre expérience avec ce prestataire (ponctualité, qualité du travail...)"
+                        maxLength={1000}
+                        disabled={reviewSubmitting}
+                      />
+                      <button
+                        type="submit"
+                        className="primary-btn"
+                        disabled={reviewSubmitting}
+                      >
+                        {reviewSubmitting ? 'Envoi...' : 'Publier mon avis'}
+                      </button>
+                    </form>
+                  )}
+
+                {detailService.status === 'COMPLETED' && detailService.hasReview && (
+                  <p className="review-already-note">
+                    ✓ Un avis a déjà été déposé pour cette prestation.
+                  </p>
+                )}
+
+                {reviewsLoading ? (
+                  <p className="reviews-muted">Chargement des avis...</p>
+                ) : providerReviews && providerReviews.reviews.length > 0 ? (
+                  <div className="reviews-list">
+                    {providerReviews.reviews.map((rev) => (
+                      <article key={rev.id} className="review-card">
+                        <div className="review-card-top">
+                          <div>
+                            <strong>{rev.authorDisplayName}</strong>{' '}
+                            <span className="review-service-ref">· {rev.serviceTitle}</span>
+                          </div>
+                          <span className="stars-gold" title={`${rev.rating}/5`}>
+                            {renderStarIcons(rev.rating)}
+                          </span>
+                        </div>
+                        {rev.comment && <p className="review-comment">{rev.comment}</p>}
+                        <span className="review-date">{formatShortDate(rev.createdAt)}</span>
+                      </article>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
             </div>
           )}
         </main>
 
         {renderMessageNotificationToast()}
+        {renderDemoCheckoutModal()}
 
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
@@ -1933,7 +2507,41 @@ export default function App() {
               <span>Téléphone actuel</span>
               <strong>{session.phone || 'Non renseigné'}</strong>
             </div>
+            <div>
+              <span>Abonnement</span>
+              <strong>
+                {isPro ? (
+                  <>
+                    <span className="pro-badge">✨ PRO</span>{' '}
+                    {session.proUntil
+                      ? `jusqu'au ${formatShortDate(session.proUntil)}`
+                      : isAdmin
+                      ? 'Inclus (Admin)'
+                      : 'Actif'}
+                  </>
+                ) : (
+                  'Gratuit (2 annonces · 1 photo)'
+                )}
+              </strong>
+            </div>
           </div>
+
+          {!isPro && (
+            <div className="pro-banner">
+              <div>
+                <strong>✨ Passez au Compte Pro ({formatCents(paymentConfig.proPriceCents)} / 30 jours)</strong>
+                <span>Annonces actives illimitées · 4 photos/annonce · Badge PRO vérifié</span>
+              </div>
+              <button
+                type="button"
+                className="pro-upgrade-btn"
+                disabled={paymentBusy}
+                onClick={() => startCheckout('checkout/pro')}
+              >
+                {paymentBusy ? 'Chargement...' : 'Passer Pro'}
+              </button>
+            </div>
+          )}
 
           {profileError && <div className="alert">{profileError}</div>}
           {profileSuccess && <div className="success-alert">{profileSuccess}</div>}
@@ -2008,6 +2616,7 @@ export default function App() {
           </form>
         </main>
         {renderMessageNotificationToast()}
+        {renderDemoCheckoutModal()}
       </div>
     );
   }
@@ -2015,6 +2624,9 @@ export default function App() {
   // 3. Mon espace (/services) — uniquement les services de la personne connectée
   const myUsername = session?.username;
   const myAnnouncements = services.filter((s) => myUsername && s.publisherUsername === myUsername);
+  const myActiveAnnouncementsCount = myAnnouncements.filter(
+    (s) => s.status === 'OPEN' || s.status === 'RESERVED'
+  ).length;
   const myBookings = services.filter((s) => myUsername && s.clientUsername === myUsername);
 
   const tabBaseList =
@@ -2057,6 +2669,7 @@ export default function App() {
                   <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
                     {ROLE_LABELS[userRole] || userRole}
                   </span>
+                  {isPro && <span className="pro-badge">✨ PRO</span>}
                 </>
               ) : (
                 'Connectez-vous pour accéder à vos services'
@@ -2110,7 +2723,11 @@ export default function App() {
                     type="button"
                     className="publish-toggle-btn"
                     onClick={() => {
-                      if (activeTab === 'admin' || activeTab === 'messages') {
+                      if (
+                        activeTab === 'admin' ||
+                        activeTab === 'messages' ||
+                        activeTab === 'payments'
+                      ) {
                         setActiveTab('announcements');
                       }
                       setShowForm((v) => !v);
@@ -2142,6 +2759,76 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {session?.token && (
+          <div className={`pro-banner ${isPro ? 'pro-active' : ''}`}>
+            {isPro ? (
+              <>
+                <div>
+                  <strong>
+                    ✨ Compte Pro actif{' '}
+                    {session.proUntil
+                      ? `(jusqu'au ${formatShortDate(session.proUntil)})`
+                      : isAdmin
+                      ? '(Privilèges Admin inclus)'
+                      : ''}
+                  </strong>
+                  <span>
+                    Annonces actives illimitées · Jusqu&apos;à {paymentConfig.proMaxPhotos || 4}{' '}
+                    photos par annonce · Badge PRO affiché sur vos annonces.
+                  </span>
+                </div>
+                {!isAdmin && (
+                  <button
+                    type="button"
+                    className="pro-upgrade-btn"
+                    disabled={paymentBusy}
+                    onClick={() => startCheckout('checkout/pro')}
+                  >
+                    Prolonger (+30j · {formatCents(paymentConfig.proPriceCents)})
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <div>
+                  <strong>
+                    Plan Gratuit — {myActiveAnnouncementsCount}/{paymentConfig.freeMaxActiveAds || 2}{' '}
+                    annonces actives · {paymentConfig.freeMaxPhotos || 1} photo max/annonce
+                  </strong>
+                  <span>
+                    Passez Pro ({formatCents(paymentConfig.proPriceCents)} / 30 jours) pour publier
+                    en illimité, ajouter jusqu&apos;à {paymentConfig.proMaxPhotos || 4} photos et
+                    afficher le badge ✨ PRO.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="pro-upgrade-btn"
+                  disabled={paymentBusy}
+                  onClick={() => startCheckout('checkout/pro')}
+                >
+                  {paymentBusy
+                    ? 'Chargement...'
+                    : `✨ Passer Pro (${formatCents(paymentConfig.proPriceCents)}/mois)`}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {paymentBanner && (
+          <div className="success-alert payment-banner">
+            <span>🎉 {paymentBanner}</span>
+            <button
+              type="button"
+              className="banner-close-btn"
+              onClick={() => setPaymentBanner('')}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {showForm && canPublish && (
           <form className="publish-form" onSubmit={handlePublish}>
@@ -2213,16 +2900,17 @@ export default function App() {
 
             <div className="field">
               <span>
-                Photos de l&apos;annonce ({selectedPhotos.length}/{MAX_PHOTOS} max — 5 Mo/photo)
+                Photos de l&apos;annonce ({selectedPhotos.length}/{userMaxPhotos} max — 5 Mo/photo)
+                {!isPro && ' · Compte Gratuit : 1 photo max'}
               </span>
               <div className="photo-upload-row">
-                <label className={`photo-picker-btn ${selectedPhotos.length >= MAX_PHOTOS ? 'disabled' : ''}`}>
+                <label className={`photo-picker-btn ${selectedPhotos.length >= userMaxPhotos ? 'disabled' : ''}`}>
                   📷 Choisir des photos
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp,image/gif"
                     multiple
-                    disabled={submitting || selectedPhotos.length >= MAX_PHOTOS}
+                    disabled={submitting || selectedPhotos.length >= userMaxPhotos}
                     onChange={handleSelectPhotos}
                   />
                 </label>
@@ -2283,13 +2971,25 @@ export default function App() {
         {error && (
           <div className="alert">
             <span>{error}</span>
-            <button
-              type="button"
-              className="retry-btn"
-              onClick={activeTab === 'admin' ? loadAdminUsers : loadServices}
-            >
-              Actualiser
-            </button>
+            <div className="alert-actions">
+              {!isPro && error.toLowerCase().includes('pro') && (
+                <button
+                  type="button"
+                  className="pro-upgrade-btn small"
+                  disabled={paymentBusy}
+                  onClick={() => startCheckout('checkout/pro')}
+                >
+                  ✨ Passer Pro
+                </button>
+              )}
+              <button
+                type="button"
+                className="retry-btn"
+                onClick={activeTab === 'admin' ? loadAdminUsers : loadServices}
+              >
+                Actualiser
+              </button>
+            </div>
           </div>
         )}
 
@@ -2320,6 +3020,15 @@ export default function App() {
             >
               💬 Messagerie
               {unreadCount > 0 && <span className="unread-pill">{unreadCount}</span>}
+            </button>
+          )}
+          {session?.token && (
+            <button
+              type="button"
+              className={activeTab === 'payments' ? 'active' : ''}
+              onClick={() => setActiveTab('payments')}
+            >
+              💳 Paiements
             </button>
           )}
           {isAdmin && (
@@ -2473,8 +3182,148 @@ export default function App() {
               )}
             </div>
           </section>
+        ) : activeTab === 'payments' && session?.token ? (
+          <section className="payments-panel">
+            <div className="payments-head">
+              <div>
+                <h2>💳 Mes paiements &amp; abonnements</h2>
+                <p className="subtitle">
+                  Historique de vos abonnements Pro, boosts « À la une » et réservations payées via
+                  Stripe ({paymentConfig.stripeConfigured ? 'Stripe Live/Test actif' : 'Mode Démo local'}).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary-link"
+                onClick={loadMyPayments}
+                disabled={paymentsLoading}
+              >
+                ↻ Actualiser
+              </button>
+            </div>
+
+            {paymentsLoading ? (
+              <p className="empty">Chargement de votre historique de paiements...</p>
+            ) : myPayments.length === 0 ? (
+              <p className="empty">
+                Aucun paiement enregistré pour le moment. Vous pouvez activer le Compte Pro, booster
+                une annonce « À la une » ou régler une réservation en ligne.
+              </p>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th>Description</th>
+                      <th>Montant</th>
+                      <th>Statut</th>
+                      <th>Mode</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {myPayments.map((tx) => (
+                      <tr key={tx.id}>
+                        <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                        <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
+                        <td>{tx.description}</td>
+                        <td>
+                          <strong>{formatCents(tx.amountCents)}</strong>
+                        </td>
+                        <td>
+                          <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
+                            {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="mode-pill">{tx.mode}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         ) : activeTab === 'admin' && isAdmin ? (
           <section className="admin-panel">
+            <div className="admin-revenue-section">
+              <div className="payments-head">
+                <h2>💰 Revenus de la plateforme (Monétisation)</h2>
+                <button
+                  type="button"
+                  className="secondary-link"
+                  onClick={loadAdminRevenue}
+                  disabled={adminRevenueLoading}
+                >
+                  ↻ Actualiser
+                </button>
+              </div>
+              {adminRevenueLoading && !adminRevenue ? (
+                <p className="empty">Chargement des revenus...</p>
+              ) : adminRevenue ? (
+                <>
+                  <div className="revenue-kpi-grid">
+                    <div className="revenue-kpi highlight">
+                      <span>Revenus plateforme</span>
+                      <strong>{formatCents(adminRevenue.totalPlatformRevenueCents)}</strong>
+                      <small>{adminRevenue.paidCount} paiements validés</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Abonnements Pro</span>
+                      <strong>{formatCents(adminRevenue.proRevenueCents)}</strong>
+                      <small>{formatCents(paymentConfig.proPriceCents)} / 30j</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Boosts « À la une »</span>
+                      <strong>{formatCents(adminRevenue.boostRevenueCents)}</strong>
+                      <small>{formatCents(paymentConfig.boostPriceCents)} / 7j</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Commissions ({paymentConfig.commissionPercent}%)</span>
+                      <strong>{formatCents(adminRevenue.bookingCommissionCents)}</strong>
+                      <small>Volume brut : {formatCents(adminRevenue.totalGrossVolumeCents)}</small>
+                    </div>
+                  </div>
+                  {adminRevenue.recentTransactions.length > 0 && (
+                    <div className="admin-table-wrap" style={{ marginTop: 12 }}>
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Utilisateur</th>
+                            <th>Type</th>
+                            <th>Montant</th>
+                            <th>Part plateforme</th>
+                            <th>Statut</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {adminRevenue.recentTransactions.map((tx) => (
+                            <tr key={tx.id}>
+                              <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                              <td>@{tx.username}</td>
+                              <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
+                              <td>{formatCents(tx.amountCents)}</td>
+                              <td>
+                                <strong>{formatCents(tx.platformFeeCents)}</strong>
+                              </td>
+                              <td>
+                                <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
+                                  {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
+
             <h2>Gestion des utilisateurs et des rôles</h2>
             {adminLoading ? (
               <p className="empty">Chargement des comptes utilisateurs...</p>
@@ -2488,6 +3337,7 @@ export default function App() {
                       <th>Nom affiché</th>
                       <th>Email</th>
                       <th>Téléphone</th>
+                      <th>Plan</th>
                       <th>Rôle</th>
                       <th>Action</th>
                     </tr>
@@ -2506,6 +3356,15 @@ export default function App() {
                           <td>{u.displayName}</td>
                           <td>{u.email || '—'}</td>
                           <td>{u.phone || '—'}</td>
+                          <td>
+                            {u.pro ? (
+                              <span className="pro-badge" title={u.proUntil ? `Jusqu'au ${formatShortDate(u.proUntil)}` : 'Admin'}>
+                                ✨ PRO
+                              </span>
+                            ) : (
+                              <span className="free-pill">Gratuit</span>
+                            )}
+                          </td>
                           <td>
                             <select
                               value={u.role}
@@ -2618,10 +3477,20 @@ export default function App() {
                   return (
                     <article
                       key={service.id}
-                      className={`service-card status-${service.status.toLowerCase()}`}
+                      className={`service-card status-${service.status.toLowerCase()} ${
+                        service.featured ? 'featured-card' : ''
+                      }`}
                     >
                       <div className="service-top">
                         <div className="service-meta">
+                          {service.featured && (
+                            <span className="featured-badge">
+                              ⭐ À la une
+                              {service.featuredUntil
+                                ? ` jusqu'au ${formatShortDate(service.featuredUntil)}`
+                                : ''}
+                            </span>
+                          )}
                           <span className={`status-badge status-${service.status.toLowerCase()}`}>
                             {STATUS_LABELS[service.status] || service.status}
                           </span>
@@ -2676,6 +3545,12 @@ export default function App() {
                           <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
                           <strong>{service.publisherDisplayName}</strong>{' '}
                           <span className="party-handle">@{service.publisherUsername}</span>
+                          {service.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                          {service.providerRating != null && (
+                            <span className="rating-pill">
+                              ★ {Number(service.providerRating).toFixed(1)} ({service.providerReviewCount})
+                            </span>
+                          )}
                           {isPublisher && <span className="me-pill">Vous</span>}
                         </div>
                         {service.clientUsername && (
@@ -2753,9 +3628,36 @@ export default function App() {
                           </>
                         )}
 
-                        {(isPublisher || isAdmin) && (service.photoUrls?.length || 0) < MAX_PHOTOS && (
+                        {service.status === 'OPEN' && (isPublisher || isAdmin) && (
+                          <button
+                            type="button"
+                            className="boost-btn"
+                            disabled={busy || paymentBusy}
+                            onClick={() => startCheckout(`checkout/boost/${service.id}`)}
+                          >
+                            {service.featured
+                              ? `⭐ Prolonger « À la une » (+7j)`
+                              : `🚀 Booster « À la une » (${formatCents(paymentConfig.boostPriceCents)})`}
+                          </button>
+                        )}
+
+                        {service.status === 'COMPLETED' && (isClient || isAdmin) && (
+                          service.hasReview ? (
+                            <span className="review-done-pill">✓ Avis publié</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="boost-btn"
+                              onClick={() => navigate('detail', service.id)}
+                            >
+                              ⭐ Laisser un avis
+                            </button>
+                          )
+                        )}
+
+                        {(isPublisher || isAdmin) && (service.photoUrls?.length || 0) < userMaxPhotos && (
                           <label className="add-photo-inline-btn">
-                            📷 + Photos ({service.photoUrls?.length || 0}/{MAX_PHOTOS})
+                            📷 + Photos ({service.photoUrls?.length || 0}/{userMaxPhotos})
                             <input
                               type="file"
                               accept="image/jpeg,image/png,image/webp,image/gif"
@@ -2789,6 +3691,7 @@ export default function App() {
       </main>
 
       {renderMessageNotificationToast()}
+      {renderDemoCheckoutModal()}
 
       {lightbox && (
         <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>

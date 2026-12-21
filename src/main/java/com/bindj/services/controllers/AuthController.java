@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.regex.Pattern;
 
 @RestController
@@ -65,7 +66,9 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
-            Role role
+            Role role,
+            boolean pro,
+            Instant proUntil
     ) {}
 
     public record UserProfile(
@@ -73,7 +76,9 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
-            Role role
+            Role role,
+            boolean pro,
+            Instant proUntil
     ) {}
 
     public record UpdateProfileRequest(
@@ -127,7 +132,11 @@ public class AuthController {
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
         addJwtCookie(response, token);
-        return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new AuthResponse(
+                token, user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 
     @PostMapping("/login")
@@ -146,7 +155,11 @@ public class AuthController {
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
         addJwtCookie(response, token);
-        return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new AuthResponse(
+                token, user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 
     @PostMapping("/logout")
@@ -177,7 +190,11 @@ public class AuthController {
     @SecurityRequirement(name = "bearerAuth")
     public UserProfile me(Authentication authentication) {
         AppUser user = (AppUser) authentication.getPrincipal();
-        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new UserProfile(
+                user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 
     @PutMapping("/me")
@@ -222,6 +239,10 @@ public class AuthController {
         user.setPhone(phone);
         userRepository.save(user);
 
-        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new UserProfile(
+                user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 }
