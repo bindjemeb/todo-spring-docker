@@ -36,6 +36,73 @@ const PAYMENT_STATUS_LABELS = {
   CANCELED: 'Annulé',
 };
 
+const PAYMENT_PROVIDER_LABELS = {
+  STRIPE: '💳 Stripe',
+  FLUTTERWAVE: '🦋 Flutterwave',
+};
+
+const COUNTRIES = [
+  'France',
+  'Cameroun',
+  "Côte d'Ivoire",
+  'Sénégal',
+  'Bénin',
+  'Togo',
+  'Gabon',
+  'Congo',
+  'RD Congo',
+  'Mali',
+  'Burkina Faso',
+  'Niger',
+  'Guinée',
+  'Tchad',
+  'Maroc',
+  'Tunisie',
+  'Algérie',
+  'Nigeria',
+  'Ghana',
+  'Kenya',
+  'Afrique du Sud',
+  'Belgique',
+  'Suisse',
+  'Canada',
+  'Royaume-Uni',
+  'États-Unis',
+  'Autre',
+];
+
+const AFRICAN_COUNTRIES = new Set([
+  'Cameroun',
+  "Côte d'Ivoire",
+  'Sénégal',
+  'Bénin',
+  'Togo',
+  'Gabon',
+  'Congo',
+  'RD Congo',
+  'Mali',
+  'Burkina Faso',
+  'Niger',
+  'Guinée',
+  'Tchad',
+  'Maroc',
+  'Tunisie',
+  'Algérie',
+  'Nigeria',
+  'Ghana',
+  'Kenya',
+  'Afrique du Sud',
+]);
+
+function isAfricanCountry(country) {
+  return Boolean(country && AFRICAN_COUNTRIES.has(country));
+}
+
+function formatFcfaFromCents(cents) {
+  const fcfa = Math.round((Number(cents || 0) / 100) * 655.96);
+  return `${fcfa.toLocaleString('fr-FR')} FCFA`;
+}
+
 function formatCents(cents) {
   const num = Number(cents || 0) / 100;
   return `${num.toFixed(2).replace('.', ',')} €`;
@@ -88,6 +155,7 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [country, setCountry] = useState('France');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [registerRole, setRegisterRole] = useState('CLIENT');
@@ -141,6 +209,7 @@ export default function App() {
   const [profileDisplayName, setProfileDisplayName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
+  const [profileCountry, setProfileCountry] = useState('France');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
@@ -150,9 +219,11 @@ export default function App() {
   // Lightbox state: { urls: string[], index: number, title: string } | null
   const [lightbox, setLightbox] = useState(null);
 
-  // Monetization & Stripe state
+  // Monetization & Stripe / Flutterwave state
   const [paymentConfig, setPaymentConfig] = useState({
     stripeConfigured: false,
+    flutterwaveConfigured: false,
+    providers: ['STRIPE', 'FLUTTERWAVE'],
     proPriceCents: 1490,
     boostPriceCents: 390,
     commissionPercent: 10,
@@ -161,6 +232,9 @@ export default function App() {
     proMaxPhotos: 4,
   });
   const [paymentBanner, setPaymentBanner] = useState('');
+  const [pendingCheckout, setPendingCheckout] = useState(null);
+  const [selectedProvider, setSelectedProvider] = useState('STRIPE');
+  const [demoFlwMethod, setDemoFlwMethod] = useState('Orange Money');
   const [demoCheckout, setDemoCheckout] = useState(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [myPayments, setMyPayments] = useState([]);
@@ -237,6 +311,7 @@ export default function App() {
     setAdminUsers([]);
     setAdminRevenue(null);
     setMyPayments([]);
+    setPendingCheckout(null);
     setDemoCheckout(null);
     setPaymentBanner('');
     setConversations([]);
@@ -284,6 +359,7 @@ export default function App() {
         displayName: profile.displayName || profile.username,
         email: profile.email || '',
         phone: profile.phone || '',
+        country: profile.country || 'France',
         role: profile.role,
         pro: Boolean(profile.pro),
         proUntil: profile.proUntil || null,
@@ -303,7 +379,7 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Synchronise le rôle, le statut Pro et le profil courant au chargement
+  // Synchronise le rôle, le pays, le statut Pro et le profil courant au chargement
   useEffect(() => {
     if (!session?.token) return;
     let cancelled = false;
@@ -322,6 +398,7 @@ export default function App() {
             profile.displayName !== session.displayName ||
             (profile.email || '') !== (session.email || '') ||
             (profile.phone || '') !== (session.phone || '') ||
+            (profile.country || '') !== (session.country || '') ||
             Boolean(profile.pro) !== Boolean(session.pro) ||
             (profile.proUntil || null) !== (session.proUntil || null)
           ) {
@@ -331,6 +408,7 @@ export default function App() {
               displayName: profile.displayName || profile.username,
               email: profile.email || '',
               phone: profile.phone || '',
+              country: profile.country || 'France',
               role: profile.role,
               pro: Boolean(profile.pro),
               proUntil: profile.proUntil || null,
@@ -344,18 +422,53 @@ export default function App() {
     };
   }, [session?.token]);
 
-  // Traitement du retour Stripe Checkout (?payment=success&session_id=...)
+  // Traitement du retour Stripe ou Flutterwave (?payment=success&...)
   useEffect(() => {
     if (!session?.token) return;
     const params = new URLSearchParams(window.location.search);
     const paymentState = params.get('payment');
+    const providerParam = (params.get('provider') || 'STRIPE').toUpperCase();
     const stripeSessionId = params.get('session_id');
+    const flwTransactionId = params.get('transaction_id');
+    const flwTxRef = params.get('tx_ref');
+    const flwStatus = params.get('status');
     if (!paymentState) return;
 
     window.history.replaceState({}, '', window.location.pathname);
 
-    if (paymentState === 'canceled') {
+    if (paymentState === 'canceled' || flwStatus === 'cancelled') {
       setError('Paiement annulé. Aucun débit n’a été effectué.');
+      return;
+    }
+
+    if (paymentState === 'success' && providerParam === 'FLUTTERWAVE' && flwTransactionId && flwTxRef) {
+      setPaymentBusy(true);
+      fetch(
+        `${PAYMENTS_API}/confirm/flutterwave?transactionId=${encodeURIComponent(
+          flwTransactionId
+        )}&txRef=${encodeURIComponent(flwTxRef)}`,
+        {
+          method: 'POST',
+          headers: authHeaders(),
+        }
+      )
+        .then(async (res) => {
+          if (!res.ok) {
+            setError(
+              await extractErrorMessage(res, 'Impossible de confirmer le paiement Flutterwave.')
+            );
+            return;
+          }
+          const tx = await res.json();
+          setPaymentBanner(
+            `Paiement Flutterwave confirmé (${formatCents(tx.amountCents)}) : ${tx.description}`
+          );
+          refreshMe();
+          loadServices();
+          loadMyPayments();
+        })
+        .catch(() => setError('Erreur réseau lors de la confirmation du paiement Flutterwave.'))
+        .finally(() => setPaymentBusy(false));
       return;
     }
 
@@ -371,7 +484,9 @@ export default function App() {
             return;
           }
           const tx = await res.json();
-          setPaymentBanner(`Paiement confirmé (${formatCents(tx.amountCents)}) : ${tx.description}`);
+          setPaymentBanner(
+            `Paiement Stripe confirmé (${formatCents(tx.amountCents)}) : ${tx.description}`
+          );
           refreshMe();
           loadServices();
           loadMyPayments();
@@ -498,7 +613,17 @@ export default function App() {
     }
   }
 
-  async function startCheckout(endpoint) {
+  function openPaymentPicker(endpoint, title, amountCents, isBooking = false) {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    setSelectedProvider(isAfricanCountry(session?.country) ? 'FLUTTERWAVE' : 'STRIPE');
+    setDemoCheckout(null);
+    setPendingCheckout({ endpoint, title, amountCents, isBooking });
+  }
+
+  async function startCheckout(endpoint, provider = 'STRIPE') {
     if (!session?.token) {
       navigate('login');
       return;
@@ -506,26 +631,33 @@ export default function App() {
     try {
       setPaymentBusy(true);
       setError('');
-      const res = await fetch(`${PAYMENTS_API}/${endpoint}`, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
+      const sep = endpoint.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${PAYMENTS_API}/${endpoint}${sep}provider=${encodeURIComponent(provider)}`,
+        {
+          method: 'POST',
+          headers: authHeaders(),
+        }
+      );
       if (res.status === 401) {
         saveSession(null);
         navigate('login');
         return;
       }
       if (!res.ok) {
+        setPendingCheckout(null);
         setError(await extractErrorMessage(res, 'Impossible de démarrer le paiement.'));
         return;
       }
       const checkout = await res.json();
+      setPendingCheckout(null);
       if (!checkout.demoMode && checkout.checkoutUrl) {
         window.location.href = checkout.checkoutUrl;
         return;
       }
       setDemoCheckout(checkout);
     } catch {
+      setPendingCheckout(null);
       setError('Erreur réseau lors de la création de la session de paiement.');
     } finally {
       setPaymentBusy(false);
@@ -547,7 +679,10 @@ export default function App() {
       }
       const tx = await res.json();
       setDemoCheckout(null);
-      setPaymentBanner(`Paiement validé (${formatCents(tx.amountCents)}) : ${tx.description}`);
+      const provLabel = tx.provider === 'FLUTTERWAVE' ? 'Flutterwave' : 'Stripe';
+      setPaymentBanner(
+        `Paiement ${provLabel} validé (${formatCents(tx.amountCents)}) : ${tx.description}`
+      );
       await refreshMe();
       loadServices();
       if (detailService?.id) {
@@ -568,8 +703,137 @@ export default function App() {
   }
 
   function renderDemoCheckoutModal() {
+    // Étape 1 : Choix du partenaire de paiement (Stripe ou Flutterwave)
+    if (pendingCheckout && !demoCheckout) {
+      const africaUser = isAfricanCountry(session?.country);
+      const showFcfa = africaUser || selectedProvider === 'FLUTTERWAVE';
+      const estimatedFeeCents = pendingCheckout.isBooking
+        ? Math.max(50, Math.round(pendingCheckout.amountCents * ((paymentConfig.commissionPercent || 10) / 100)))
+        : null;
+
+      return (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!paymentBusy) setPendingCheckout(null);
+          }}
+        >
+          <div className="stripe-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="stripe-modal-head">
+              <div>
+                <span className="stripe-pill">Paiement sécurisé</span>
+                <h3>Choisir votre moyen de paiement</h3>
+              </div>
+              <button
+                type="button"
+                className="stripe-modal-close"
+                disabled={paymentBusy}
+                onClick={() => setPendingCheckout(null)}
+                aria-label="Fermer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="stripe-summary">
+              <p className="stripe-desc">{pendingCheckout.title}</p>
+              <div className="stripe-amount-row">
+                <span>Montant à régler</span>
+                <div className="amount-stack">
+                  <strong>{formatCents(pendingCheckout.amountCents)}</strong>
+                  {showFcfa && (
+                    <small className="fcfa-hint">
+                      ≈ {formatFcfaFromCents(pendingCheckout.amountCents)}
+                    </small>
+                  )}
+                </div>
+              </div>
+              {pendingCheckout.isBooking && (
+                <div className="stripe-fee-note">
+                  Inclut {paymentConfig.commissionPercent}% de frais de plateforme (
+                  {formatCents(estimatedFeeCents)}) — protection de la réservation incluse.
+                </div>
+              )}
+            </div>
+
+            <div className="provider-picker">
+              <button
+                type="button"
+                className={`provider-option ${selectedProvider === 'STRIPE' ? 'selected' : ''}`}
+                disabled={paymentBusy}
+                onClick={() => setSelectedProvider('STRIPE')}
+              >
+                <div className="provider-option-top">
+                  <strong>💳 Stripe</strong>
+                  <div className="provider-badges">
+                    {!africaUser && <span className="recommended-pill">Recommandé</span>}
+                    <span className="mode-pill">
+                      {paymentConfig.stripeConfigured ? 'Live' : 'Démo'}
+                    </span>
+                  </div>
+                </div>
+                <small>Carte bancaire (Visa, Mastercard, Apple Pay) · Idéal Europe / EUR</small>
+              </button>
+
+              <button
+                type="button"
+                className={`provider-option flw ${
+                  selectedProvider === 'FLUTTERWAVE' ? 'selected' : ''
+                }`}
+                disabled={paymentBusy}
+                onClick={() => setSelectedProvider('FLUTTERWAVE')}
+              >
+                <div className="provider-option-top">
+                  <strong>🦋 Flutterwave</strong>
+                  <div className="provider-badges">
+                    {africaUser && (
+                      <span className="recommended-pill flw">
+                        Recommandé ({session?.country})
+                      </span>
+                    )}
+                    <span className="mode-pill">
+                      {paymentConfig.flutterwaveConfigured ? 'Live' : 'Démo'}
+                    </span>
+                  </div>
+                </div>
+                <small>
+                  Mobile Money (Orange Money, MTN MoMo, Wave, M-Pesa) &amp; Cartes Afrique / Int.
+                </small>
+              </button>
+            </div>
+
+            <div className="stripe-modal-actions">
+              <button
+                type="button"
+                className="logout-btn"
+                disabled={paymentBusy}
+                onClick={() => setPendingCheckout(null)}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className={selectedProvider === 'FLUTTERWAVE' ? 'flw-pay-btn' : 'stripe-pay-btn'}
+                disabled={paymentBusy}
+                onClick={() => startCheckout(pendingCheckout.endpoint, selectedProvider)}
+              >
+                {paymentBusy
+                  ? 'Préparation...'
+                  : selectedProvider === 'FLUTTERWAVE'
+                  ? `🦋 Continuer avec Flutterwave`
+                  : `💳 Continuer avec Stripe`}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Étape 2 : Confirmation en mode Démo local (Stripe ou Flutterwave)
     if (!demoCheckout) return null;
     const isBooking = demoCheckout.type === 'SERVICE_BOOKING';
+    const isFlw = demoCheckout.provider === 'FLUTTERWAVE';
+
     return (
       <div
         className="modal-backdrop"
@@ -580,7 +844,9 @@ export default function App() {
         <div className="stripe-modal" onClick={(e) => e.stopPropagation()}>
           <div className="stripe-modal-head">
             <div>
-              <span className="stripe-pill">Stripe Checkout · Mode Démo local</span>
+              <span className={`stripe-pill ${isFlw ? 'flw-pill' : ''}`}>
+                {isFlw ? '🦋 Flutterwave · Mode Démo local' : '💳 Stripe Checkout · Mode Démo local'}
+              </span>
               <h3>Confirmer le paiement</h3>
             </div>
             <button
@@ -598,7 +864,14 @@ export default function App() {
             <p className="stripe-desc">{demoCheckout.description}</p>
             <div className="stripe-amount-row">
               <span>Montant total</span>
-              <strong>{formatCents(demoCheckout.amountCents)}</strong>
+              <div className="amount-stack">
+                <strong>{formatCents(demoCheckout.amountCents)}</strong>
+                {isFlw && (
+                  <small className="fcfa-hint">
+                    ≈ {formatFcfaFromCents(demoCheckout.amountCents)}
+                  </small>
+                )}
+              </div>
             </div>
             {isBooking && (
               <div className="stripe-fee-note">
@@ -608,17 +881,46 @@ export default function App() {
             )}
           </div>
 
-          <div className="stripe-demo-card">
-            <div className="stripe-demo-card-row">
-              <span>Carte de test Stripe</span>
-              <code>4242 •••• •••• 4242</code>
+          {isFlw ? (
+            <div className="stripe-demo-card flw-demo-box">
+              <div className="stripe-demo-card-row">
+                <span>Canal Flutterwave ({session?.country || 'Afrique'})</span>
+                <select
+                  className="flw-method-select"
+                  value={demoFlwMethod}
+                  onChange={(e) => setDemoFlwMethod(e.target.value)}
+                  disabled={paymentBusy}
+                >
+                  <option value="Orange Money">Orange Money</option>
+                  <option value="MTN Mobile Money">MTN Mobile Money</option>
+                  <option value="Wave">Wave</option>
+                  <option value="M-Pesa">M-Pesa</option>
+                  <option value="Carte Visa / Mastercard">Carte Visa / Mastercard</option>
+                </select>
+              </div>
+              <div className="stripe-demo-card-row">
+                <span>Numéro / Compte</span>
+                <code>{session?.phone || '+237 6XX XX XX XX'}</code>
+              </div>
+              <small>
+                Mode démo actif car <code>FLUTTERWAVE_SECRET_KEY</code> n&apos;est pas configurée.
+                Ajoutez votre clé Flutterwave dans <code>docker-compose.yml</code> pour activer le
+                vrai paiement Flutterwave.
+              </small>
             </div>
-            <small>
-              Mode démo actif car <code>STRIPE_SECRET_KEY</code> n&apos;est pas configurée.
-              Ajoutez votre clé Stripe dans <code>docker-compose.yml</code> pour basculer sur le
-              vrai Stripe Checkout.
-            </small>
-          </div>
+          ) : (
+            <div className="stripe-demo-card">
+              <div className="stripe-demo-card-row">
+                <span>Carte de test Stripe</span>
+                <code>4242 •••• •••• 4242</code>
+              </div>
+              <small>
+                Mode démo actif car <code>STRIPE_SECRET_KEY</code> n&apos;est pas configurée.
+                Ajoutez votre clé Stripe dans <code>docker-compose.yml</code> pour basculer sur le
+                vrai Stripe Checkout.
+              </small>
+            </div>
+          )}
 
           <div className="stripe-modal-actions">
             <button
@@ -631,12 +933,14 @@ export default function App() {
             </button>
             <button
               type="button"
-              className="stripe-pay-btn"
+              className={isFlw ? 'flw-pay-btn' : 'stripe-pay-btn'}
               disabled={paymentBusy}
               onClick={handleConfirmDemoPayment}
             >
               {paymentBusy
                 ? 'Validation en cours...'
+                : isFlw
+                ? `🦋 Payer via ${demoFlwMethod} (${formatCents(demoCheckout.amountCents)})`
                 : `💳 Payer ${formatCents(demoCheckout.amountCents)}`}
             </button>
           </div>
@@ -958,6 +1262,7 @@ export default function App() {
           username: username.trim(),
           email: email.trim(),
           phone: phone.trim(),
+          country: country.trim() || 'France',
           displayName: displayName.trim(),
           password,
           role: registerRole,
@@ -990,6 +1295,7 @@ export default function App() {
         displayName: data.displayName || data.username,
         email: data.email || '',
         phone: data.phone || '',
+        country: data.country || 'France',
         role: nextRole,
         pro: Boolean(data.pro),
         proUntil: data.proUntil || null,
@@ -997,6 +1303,7 @@ export default function App() {
       setUsername('');
       setEmail('');
       setPhone('');
+      setCountry('France');
       setDisplayName('');
       setPassword('');
       setActiveTab(defaultTabForRole(nextRole));
@@ -1348,10 +1655,11 @@ export default function App() {
       setProfileDisplayName(session.displayName || '');
       setProfileEmail(session.email || '');
       setProfilePhone(session.phone || '');
+      setProfileCountry(session.country || 'France');
       setCurrentPassword('');
       setNewPassword('');
     }
-  }, [route, session?.displayName, session?.email, session?.phone, session?.token]);
+  }, [route, session?.displayName, session?.email, session?.phone, session?.country, session?.token]);
 
   async function handleUpdateProfile(e) {
     e.preventDefault();
@@ -1368,6 +1676,7 @@ export default function App() {
         displayName: profileDisplayName.trim(),
         email: profileEmail.trim(),
         phone: profilePhone.trim(),
+        country: profileCountry.trim() || 'France',
         currentPassword: currentPassword || null,
         newPassword: newPassword || null,
       };
@@ -1395,6 +1704,7 @@ export default function App() {
         displayName: updated.displayName || updated.username,
         email: updated.email || '',
         phone: updated.phone || '',
+        country: updated.country || 'France',
         role: updated.role || session.role,
         pro: Boolean(updated.pro),
         proUntil: updated.proUntil || null,
@@ -1774,7 +2084,14 @@ export default function App() {
                                 type="button"
                                 className="stripe-inline-btn"
                                 disabled={busy}
-                                onClick={() => startCheckout(`checkout/booking/${service.id}`)}
+                                onClick={() =>
+                                  openPaymentPicker(
+                                    `checkout/booking/${service.id}`,
+                                    `Réservation service : ${service.title}`,
+                                    Math.round(Number(service.price) * 100),
+                                    true
+                                  )
+                                }
                               >
                                 {busy ? '...' : '💳 Payer & Réserver'}
                               </button>
@@ -2098,7 +2415,14 @@ export default function App() {
                             type="button"
                             className="stripe-inline-btn"
                             disabled={busy || paymentBusy}
-                            onClick={() => startCheckout(`checkout/booking/${detailService.id}`)}
+                            onClick={() =>
+                              openPaymentPicker(
+                                `checkout/booking/${detailService.id}`,
+                                `Réservation service : ${detailService.title}`,
+                                Math.round(Number(detailService.price) * 100),
+                                true
+                              )
+                            }
                           >
                             {paymentBusy
                               ? 'Préparation...'
@@ -2126,7 +2450,14 @@ export default function App() {
                       type="button"
                       className="boost-btn"
                       disabled={busy || paymentBusy}
-                      onClick={() => startCheckout(`checkout/boost/${detailService.id}`)}
+                      onClick={() =>
+                        openPaymentPicker(
+                          `checkout/boost/${detailService.id}`,
+                          `Boost « À la une » 7 jours — ${detailService.title}`,
+                          paymentConfig.boostPriceCents || 390,
+                          false
+                        )
+                      }
                     >
                       {detailService.featured
                         ? `⭐ Prolonger « À la une » (+7j · ${formatCents(paymentConfig.boostPriceCents)})`
@@ -2407,11 +2738,27 @@ export default function App() {
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                    placeholder="ex. 06 12 34 56 78 ou +237 6 12 34 56 78"
                     autoComplete="tel"
                     required
                     disabled={authLoading}
                   />
+                </label>
+
+                <label className="field">
+                  <span>Pays *</span>
+                  <select
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value)}
+                    disabled={authLoading}
+                    required
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
                 </label>
 
                 <label className="field">
@@ -2508,6 +2855,10 @@ export default function App() {
               <strong>{session.phone || 'Non renseigné'}</strong>
             </div>
             <div>
+              <span>Pays</span>
+              <strong>🌍 {session.country || 'France'}</strong>
+            </div>
+            <div>
               <span>Abonnement</span>
               <strong>
                 {isPro ? (
@@ -2536,7 +2887,14 @@ export default function App() {
                 type="button"
                 className="pro-upgrade-btn"
                 disabled={paymentBusy}
-                onClick={() => startCheckout('checkout/pro')}
+                onClick={() =>
+                  openPaymentPicker(
+                    'checkout/pro',
+                    'Abonnement Compte Pro (30 jours — annonces illimitées & 4 photos)',
+                    paymentConfig.proPriceCents || 1490,
+                    false
+                  )
+                }
               >
                 {paymentBusy ? 'Chargement...' : 'Passer Pro'}
               </button>
@@ -2577,10 +2935,26 @@ export default function App() {
                 type="tel"
                 value={profilePhone}
                 onChange={(e) => setProfilePhone(e.target.value)}
-                placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                placeholder="ex. 06 12 34 56 78 ou +237 6 12 34 56 78"
                 required
                 disabled={profileSaving}
               />
+            </label>
+
+            <label className="field">
+              <span>Pays *</span>
+              <select
+                value={profileCountry}
+                onChange={(e) => setProfileCountry(e.target.value)}
+                disabled={profileSaving}
+                required
+              >
+                {COUNTRIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </label>
 
             <div className="password-box">
@@ -2669,6 +3043,9 @@ export default function App() {
                   <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
                     {ROLE_LABELS[userRole] || userRole}
                   </span>
+                  {session.country && (
+                    <span className="country-pill">🌍 {session.country}</span>
+                  )}
                   {isPro && <span className="pro-badge">✨ PRO</span>}
                 </>
               ) : (
@@ -2783,7 +3160,14 @@ export default function App() {
                     type="button"
                     className="pro-upgrade-btn"
                     disabled={paymentBusy}
-                    onClick={() => startCheckout('checkout/pro')}
+                    onClick={() =>
+                      openPaymentPicker(
+                        'checkout/pro',
+                        'Prolongation Compte Pro (+30 jours — annonces illimitées & 4 photos)',
+                        paymentConfig.proPriceCents || 1490,
+                        false
+                      )
+                    }
                   >
                     Prolonger (+30j · {formatCents(paymentConfig.proPriceCents)})
                   </button>
@@ -2806,7 +3190,14 @@ export default function App() {
                   type="button"
                   className="pro-upgrade-btn"
                   disabled={paymentBusy}
-                  onClick={() => startCheckout('checkout/pro')}
+                  onClick={() =>
+                    openPaymentPicker(
+                      'checkout/pro',
+                      'Abonnement Compte Pro (30 jours — annonces illimitées & 4 photos)',
+                      paymentConfig.proPriceCents || 1490,
+                      false
+                    )
+                  }
                 >
                   {paymentBusy
                     ? 'Chargement...'
@@ -2977,7 +3368,14 @@ export default function App() {
                   type="button"
                   className="pro-upgrade-btn small"
                   disabled={paymentBusy}
-                  onClick={() => startCheckout('checkout/pro')}
+                  onClick={() =>
+                    openPaymentPicker(
+                      'checkout/pro',
+                      'Abonnement Compte Pro (30 jours — annonces illimitées & 4 photos)',
+                      paymentConfig.proPriceCents || 1490,
+                      false
+                    )
+                  }
                 >
                   ✨ Passer Pro
                 </button>
@@ -3188,8 +3586,10 @@ export default function App() {
               <div>
                 <h2>💳 Mes paiements &amp; abonnements</h2>
                 <p className="subtitle">
-                  Historique de vos abonnements Pro, boosts « À la une » et réservations payées via
-                  Stripe ({paymentConfig.stripeConfigured ? 'Stripe Live/Test actif' : 'Mode Démo local'}).
+                  Partenaires disponibles : <strong>💳 Stripe</strong> (
+                  {paymentConfig.stripeConfigured ? 'Live/Test' : 'Démo'}) &amp;{' '}
+                  <strong>🦋 Flutterwave</strong> (
+                  {paymentConfig.flutterwaveConfigured ? 'Live/Test' : 'Démo'}).
                 </p>
               </div>
               <button
@@ -3207,7 +3607,7 @@ export default function App() {
             ) : myPayments.length === 0 ? (
               <p className="empty">
                 Aucun paiement enregistré pour le moment. Vous pouvez activer le Compte Pro, booster
-                une annonce « À la une » ou régler une réservation en ligne.
+                une annonce « À la une » ou régler une réservation en ligne via Stripe ou Flutterwave.
               </p>
             ) : (
               <div className="admin-table-wrap">
@@ -3215,6 +3615,7 @@ export default function App() {
                   <thead>
                     <tr>
                       <th>Date</th>
+                      <th>Partenaire</th>
                       <th>Type</th>
                       <th>Description</th>
                       <th>Montant</th>
@@ -3226,6 +3627,15 @@ export default function App() {
                     {myPayments.map((tx) => (
                       <tr key={tx.id}>
                         <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                        <td>
+                          <span
+                            className={`provider-badge ${
+                              tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                            }`}
+                          >
+                            {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                          </span>
+                        </td>
                         <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
                         <td>{tx.description}</td>
                         <td>
@@ -3293,6 +3703,7 @@ export default function App() {
                           <tr>
                             <th>Date</th>
                             <th>Utilisateur</th>
+                            <th>Partenaire</th>
                             <th>Type</th>
                             <th>Montant</th>
                             <th>Part plateforme</th>
@@ -3304,6 +3715,15 @@ export default function App() {
                             <tr key={tx.id}>
                               <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
                               <td>@{tx.username}</td>
+                              <td>
+                                <span
+                                  className={`provider-badge ${
+                                    tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                                  }`}
+                                >
+                                  {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                                </span>
+                              </td>
                               <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
                               <td>{formatCents(tx.amountCents)}</td>
                               <td>
@@ -3337,6 +3757,7 @@ export default function App() {
                       <th>Nom affiché</th>
                       <th>Email</th>
                       <th>Téléphone</th>
+                      <th>Pays</th>
                       <th>Plan</th>
                       <th>Rôle</th>
                       <th>Action</th>
@@ -3356,6 +3777,7 @@ export default function App() {
                           <td>{u.displayName}</td>
                           <td>{u.email || '—'}</td>
                           <td>{u.phone || '—'}</td>
+                          <td>{u.country || '—'}</td>
                           <td>
                             {u.pro ? (
                               <span className="pro-badge" title={u.proUntil ? `Jusqu'au ${formatShortDate(u.proUntil)}` : 'Admin'}>
@@ -3633,7 +4055,14 @@ export default function App() {
                             type="button"
                             className="boost-btn"
                             disabled={busy || paymentBusy}
-                            onClick={() => startCheckout(`checkout/boost/${service.id}`)}
+                            onClick={() =>
+                              openPaymentPicker(
+                                `checkout/boost/${service.id}`,
+                                `Boost « À la une » 7 jours — ${service.title}`,
+                                paymentConfig.boostPriceCents || 390,
+                                false
+                              )
+                            }
                           >
                             {service.featured
                               ? `⭐ Prolonger « À la une » (+7j)`

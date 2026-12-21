@@ -53,6 +53,7 @@ public class AuthController {
             String username,
             String email,
             String phone,
+            String country,
             String password,
             String displayName,
             Role role
@@ -66,6 +67,7 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
+            String country,
             Role role,
             boolean pro,
             Instant proUntil
@@ -76,6 +78,7 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
+            String country,
             Role role,
             boolean pro,
             Instant proUntil
@@ -85,6 +88,7 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
+            String country,
             String currentPassword,
             String newPassword
     ) {}
@@ -96,6 +100,10 @@ public class AuthController {
         String username = req.username() == null ? "" : req.username().trim().toLowerCase();
         String email = req.email() == null ? "" : req.email().trim().toLowerCase();
         String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+        String country = (req.country() == null || req.country().isBlank()) ? "France" : req.country().trim();
+        if (country.length() > 80) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nom du pays est trop long (80 caractères max).");
+        }
         String password = req.password() == null ? "" : req.password();
         String displayName = (req.displayName() == null || req.displayName().isBlank())
                 ? username
@@ -128,13 +136,14 @@ public class AuthController {
         }
 
         AppUser user = new AppUser(username, displayName, email, phone, passwordEncoder.encode(password), requestedRole);
+        user.setCountry(country);
         userRepository.save(user);
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
         addJwtCookie(response, token);
         return new AuthResponse(
                 token, user.getUsername(), user.getDisplayName(),
-                user.getEmail(), user.getPhone(), user.getRole(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getRole(),
                 user.isPro(), user.getProUntil()
         );
     }
@@ -157,7 +166,7 @@ public class AuthController {
         addJwtCookie(response, token);
         return new AuthResponse(
                 token, user.getUsername(), user.getDisplayName(),
-                user.getEmail(), user.getPhone(), user.getRole(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getRole(),
                 user.isPro(), user.getProUntil()
         );
     }
@@ -192,7 +201,7 @@ public class AuthController {
         AppUser user = (AppUser) authentication.getPrincipal();
         return new UserProfile(
                 user.getUsername(), user.getDisplayName(),
-                user.getEmail(), user.getPhone(), user.getRole(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getRole(),
                 user.isPro(), user.getProUntil()
         );
     }
@@ -210,6 +219,12 @@ public class AuthController {
                 : req.displayName().trim();
         String email = req.email() == null ? "" : req.email().trim().toLowerCase();
         String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+        String country = (req.country() == null || req.country().isBlank())
+                ? (user.getCountry() != null ? user.getCountry() : "France")
+                : req.country().trim();
+        if (country.length() > 80) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nom du pays est trop long (80 caractères max).");
+        }
 
         if (!EMAIL_PATTERN.matcher(email).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir une adresse email valide.");
@@ -237,11 +252,12 @@ public class AuthController {
         user.setDisplayName(displayName);
         user.setEmail(email);
         user.setPhone(phone);
+        user.setCountry(country);
         userRepository.save(user);
 
         return new UserProfile(
                 user.getUsername(), user.getDisplayName(),
-                user.getEmail(), user.getPhone(), user.getRole(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getRole(),
                 user.isPro(), user.getProUntil()
         );
     }

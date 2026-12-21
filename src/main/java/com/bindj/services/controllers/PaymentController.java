@@ -2,6 +2,7 @@ package com.bindj.services.controllers;
 
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.PaymentTransaction;
+import com.bindj.services.enums.PaymentProvider;
 import com.bindj.services.enums.PaymentStatus;
 import com.bindj.services.enums.PaymentType;
 import com.bindj.services.payments.StripePaymentService;
@@ -26,7 +27,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/payments")
-@Tag(name = "Paiements & Monétisation (Stripe)", description = "Compte Pro, Boost À la une, réservations payées et revenus")
+@Tag(name = "Paiements & Monétisation (Stripe + Flutterwave)", description = "Compte Pro, Boost À la une, réservations payées et revenus")
 public class PaymentController {
 
     private final StripePaymentService paymentService;
@@ -46,6 +47,7 @@ public class PaymentController {
             String displayName,
             Long serviceId,
             String serviceTitle,
+            PaymentProvider provider,
             PaymentType type,
             PaymentStatus status,
             long amountCents,
@@ -63,6 +65,7 @@ public class PaymentController {
                     tx.getUser().getDisplayName(),
                     tx.getServiceListing() != null ? tx.getServiceListing().getId() : null,
                     tx.getServiceListing() != null ? tx.getServiceListing().getTitle() : null,
+                    tx.getProvider(),
                     tx.getType(),
                     tx.getStatus(),
                     tx.getAmountCents(),
@@ -87,10 +90,12 @@ public class PaymentController {
     ) {}
 
     @GetMapping("/config")
-    @Operation(summary = "Tarifs, limites Gratuit/Pro et statut Stripe")
+    @Operation(summary = "Tarifs, limites Gratuit/Pro et statut Stripe & Flutterwave")
     public Map<String, Object> config() {
         return Map.of(
                 "stripeConfigured", paymentService.isStripeConfigured(),
+                "flutterwaveConfigured", paymentService.isFlutterwaveConfigured(),
+                "providers", List.of(PaymentProvider.STRIPE.name(), PaymentProvider.FLUTTERWAVE.name()),
                 "proPriceCents", StripePaymentService.PRO_PRICE_CENTS,
                 "boostPriceCents", StripePaymentService.BOOST_PRICE_CENTS,
                 "commissionPercent", StripePaymentService.COMMISSION_PERCENT,
@@ -102,37 +107,42 @@ public class PaymentController {
 
     @PostMapping("/checkout/pro")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Passer au Compte Pro (14,90 € / 30 jours)")
-    public StripePaymentService.CheckoutResult checkoutPro(Authentication authentication) {
+    @Operation(summary = "Passer au Compte Pro (14,90 € / 30 jours) via Stripe ou Flutterwave")
+    public StripePaymentService.CheckoutResult checkoutPro(
+            @RequestParam(value = "provider", defaultValue = "STRIPE") PaymentProvider provider,
+            Authentication authentication
+    ) {
         AppUser user = (AppUser) authentication.getPrincipal();
-        return paymentService.createProCheckout(user);
+        return paymentService.createProCheckout(user, provider);
     }
 
     @PostMapping("/checkout/boost/{serviceId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Booster une annonce « À la une » (3,90 € / 7 jours)")
+    @Operation(summary = "Booster une annonce « À la une » (3,90 € / 7 jours) via Stripe ou Flutterwave")
     public StripePaymentService.CheckoutResult checkoutBoost(
             @PathVariable Long serviceId,
+            @RequestParam(value = "provider", defaultValue = "STRIPE") PaymentProvider provider,
             Authentication authentication
     ) {
         AppUser user = (AppUser) authentication.getPrincipal();
-        return paymentService.createBoostCheckout(user, serviceId);
+        return paymentService.createBoostCheckout(user, serviceId, provider);
     }
 
     @PostMapping("/checkout/booking/{serviceId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Payer et réserver un service via Stripe (10 % de commission plateforme)")
+    @Operation(summary = "Payer et réserver un service via Stripe ou Flutterwave (10 % de commission plateforme)")
     public StripePaymentService.CheckoutResult checkoutBooking(
             @PathVariable Long serviceId,
+            @RequestParam(value = "provider", defaultValue = "STRIPE") PaymentProvider provider,
             Authentication authentication
     ) {
         AppUser user = (AppUser) authentication.getPrincipal();
-        return paymentService.createBookingCheckout(user, serviceId);
+        return paymentService.createBookingCheckout(user, serviceId, provider);
     }
 
     @PostMapping("/demo-confirm/{transactionId}")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Confirmer un paiement en mode démo (quand STRIPE_SECRET_KEY n'est pas définie)")
+    @Operation(summary = "Confirmer un paiement en mode démo (Stripe ou Flutterwave)")
     public PaymentDto confirmDemo(
             @PathVariable Long transactionId,
             Authentication authentication
@@ -152,6 +162,18 @@ public class PaymentController {
         return PaymentDto.from(paymentService.confirmStripeSession(sessionId, user));
     }
 
+    @PostMapping("/confirm/flutterwave")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Vérifier et activer un paiement Flutterwave après redirection")
+    public PaymentDto confirmFlutterwave(
+            @RequestParam("transactionId") String transactionId,
+            @RequestParam("txRef") String txRef,
+            Authentication authentication
+    ) {
+        AppUser user = (AppUser) authentication.getPrincipal();
+        return PaymentDto.from(paymentService.confirmFlutterwaveTransaction(transactionId, txRef, user));
+    }
+
     @PostMapping("/webhook")
     @Operation(summary = "Webhook officiel Stripe (checkout.session.completed)")
     public ResponseEntity<Map<String, Boolean>> stripeWebhook(
@@ -159,6 +181,16 @@ public class PaymentController {
             @RequestHeader(value = "Stripe-Signature", required = false) String signature
     ) {
         paymentService.handleStripeWebhook(payload, signature);
+        return ResponseEntity.ok(Map.of("received", true));
+    }
+
+    @PostMapping("/webhook/flutterwave")
+    @Operation(summary = "Webhook officiel Flutterwave (charge.completed)")
+    public ResponseEntity<Map<String, Boolean>> flutterwaveWebhook(
+            @RequestBody String payload,
+            @RequestHeader(value = "verif-hash", required = false) String verifHash
+    ) {
+        paymentService.handleFlutterwaveWebhook(payload, verifHash);
         return ResponseEntity.ok(Map.of("received", true));
     }
 

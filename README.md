@@ -65,16 +65,18 @@ docker compose up -d --build --force-recreate
 - `POST /api/payments/webhook` — Webhook officiel Stripe (`checkout.session.completed`)
 - `GET /api/health` — Vérification de santé
 
-## Monétisation & Configuration Stripe
+## Monétisation & Configuration Paiements (Stripe & Flutterwave)
 
+- **Pays utilisateur** : sélectionné à l'inscription et modifiable dans `/profil` ; pré-sélectionne automatiquement **Flutterwave (Mobile Money + FCFA)** pour les pays africains ou **Stripe (CB EUR)** pour l'Europe.
 - **Plan Gratuit vs Compte Pro (14,90 € / 30j)** :
   - Gratuit : **2 annonces actives** (`OPEN`/`RESERVED`) et **1 photo** par annonce.
   - Pro : **annonces illimitées**, **4 photos** par annonce et badge **`✨ PRO`** (`ADMIN` dispose toujours des privilèges Pro).
 - **Annonces « ⭐ À la une » (3,90 € / 7j)** : remontent automatiquement en tête du catalogue avec un encadré doré.
 - **Avis & Notes (1–5 ★)** : le client peut noter le prestataire une fois le service marqué **Terminé**.
-- **Mode Démo vs Stripe réel** :
-  - Sans clé configurée, un **mode démo local** s'affiche dans une fenêtre Stripe interactive pour tout tester immédiatement.
-  - Pour activer le vrai **Stripe Checkout**, définissez `STRIPE_SECRET_KEY` (ex. `sk_test_...`) et optionnellement `STRIPE_WEBHOOK_SECRET` (`whsec_...`) avant de lancer `docker compose up -d --build`.
+- **Mode Démo vs Paiements réels** :
+  - Sans clé configurée, un **mode démo local** s'affiche pour **Stripe** et **Flutterwave** (Orange Money, MTN MoMo, Wave, M-Pesa, CB) afin de tout tester immédiatement.
+  - Pour activer **Stripe** en réel : définissez `STRIPE_SECRET_KEY` et `STRIPE_WEBHOOK_SECRET` (`/api/payments/webhook`).
+  - Pour activer **Flutterwave** en réel : définissez `FLUTTERWAVE_SECRET_KEY` et `FLUTTERWAVE_WEBHOOK_HASH` (`/api/payments/webhook/flutterwave`).
 
 ## Arrêter le projet
 

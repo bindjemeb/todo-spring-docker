@@ -33,6 +33,9 @@ public class AppUser {
     @Column(unique = true, length = 30)
     private String phone;
 
+    @Column(length = 80)
+    private String country;
+
     @JsonIgnore
     @Column(nullable = false)
     private String passwordHash;
@@ -97,6 +100,14 @@ public class AppUser {
 
     public void setPhone(String phone) {
         this.phone = phone;
+    }
+
+    public String getCountry() {
+        return country;
+    }
+
+    public void setCountry(String country) {
+        this.country = country;
     }
 
     public String getPasswordHash() {

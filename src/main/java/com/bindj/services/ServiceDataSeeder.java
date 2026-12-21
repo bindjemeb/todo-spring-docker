@@ -84,11 +84,11 @@ public class ServiceDataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        AppUser p1 = ensureUser("amina.diallo", "Amina Diallo", "amina.diallo@demo.local", "+33610000001", Role.PUBLISHER);
-        AppUser p2 = ensureUser("kwame.mensah", "Kwame Mensah", "kwame.mensah@demo.local", "+33610000002", Role.PUBLISHER);
-        AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", Role.PUBLISHER);
-        AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", Role.PUBLISHER);
-        AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", Role.CLIENT);
+        AppUser p1 = ensureUser("amina.diallo", "Amina Diallo", "amina.diallo@demo.local", "+33610000001", "Sénégal", Role.PUBLISHER);
+        AppUser p2 = ensureUser("kwame.mensah", "Kwame Mensah", "kwame.mensah@demo.local", "+33610000002", "Côte d'Ivoire", Role.PUBLISHER);
+        AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", "Cameroun", Role.PUBLISHER);
+        AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", "France", Role.PUBLISHER);
+        AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", "Cameroun", Role.CLIENT);
 
         // Active le statut Pro sur Amina Diallo pour la démo
         if (!p1.isPro()) {
@@ -260,17 +260,24 @@ public class ServiceDataSeeder implements CommandLineRunner {
         }
     }
 
-    private AppUser ensureUser(String username, String displayName, String email, String phone, Role role) {
-        return userRepository.findByUsernameIgnoreCase(username).orElseGet(() -> {
-            AppUser user = new AppUser(
-                    username,
-                    displayName,
-                    email,
-                    phone,
-                    passwordEncoder.encode("demo123"),
-                    role
-            );
-            return userRepository.save(user);
-        });
+    private AppUser ensureUser(String username, String displayName, String email, String phone, String country, Role role) {
+        AppUser existing = userRepository.findByUsernameIgnoreCase(username).orElse(null);
+        if (existing != null) {
+            if (existing.getCountry() == null || existing.getCountry().isBlank()) {
+                existing.setCountry(country);
+                return userRepository.save(existing);
+            }
+            return existing;
+        }
+        AppUser user = new AppUser(
+                username,
+                displayName,
+                email,
+                phone,
+                passwordEncoder.encode("demo123"),
+                role
+        );
+        user.setCountry(country);
+        return userRepository.save(user);
     }
 }

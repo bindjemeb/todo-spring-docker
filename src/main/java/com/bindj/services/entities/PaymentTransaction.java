@@ -1,5 +1,6 @@
 package com.bindj.services.entities;
 
+import com.bindj.services.enums.PaymentProvider;
 import com.bindj.services.enums.PaymentStatus;
 import com.bindj.services.enums.PaymentType;
 import jakarta.persistence.Column;
@@ -51,6 +52,10 @@ public class PaymentTransaction {
 
     @Column(unique = true, length = 180)
     private String stripeSessionId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private PaymentProvider provider = PaymentProvider.STRIPE;
 
     @Column(nullable = false, length = 20)
     private String mode = "DEMO";
@@ -133,6 +138,14 @@ public class PaymentTransaction {
 
     public void setStripeSessionId(String stripeSessionId) {
         this.stripeSessionId = stripeSessionId;
+    }
+
+    public PaymentProvider getProvider() {
+        return provider != null ? provider : PaymentProvider.STRIPE;
+    }
+
+    public void setProvider(PaymentProvider provider) {
+        this.provider = provider != null ? provider : PaymentProvider.STRIPE;
     }
 
     public String getMode() {

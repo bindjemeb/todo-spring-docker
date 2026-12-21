@@ -3,6 +3,7 @@ package com.bindj.services.payments;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.PaymentTransaction;
 import com.bindj.services.entities.ServiceListing;
+import com.bindj.services.enums.PaymentProvider;
 import com.bindj.services.enums.PaymentStatus;
 import com.bindj.services.enums.PaymentType;
 import com.bindj.services.enums.Role;
@@ -59,6 +60,8 @@ public class StripePaymentService {
 
     private final String stripeSecretKey;
     private final String stripeWebhookSecret;
+    private final String flutterwaveSecretKey;
+    private final String flutterwaveWebhookHash;
     private final String frontendUrl;
 
     public StripePaymentService(
@@ -68,6 +71,8 @@ public class StripePaymentService {
             ObjectMapper objectMapper,
             @Value("${app.stripe.secret-key:}") String stripeSecretKey,
             @Value("${app.stripe.webhook-secret:}") String stripeWebhookSecret,
+            @Value("${app.flutterwave.secret-key:}") String flutterwaveSecretKey,
+            @Value("${app.flutterwave.webhook-hash:}") String flutterwaveWebhookHash,
             @Value("${app.frontend.url:http://localhost:3000}") String frontendUrl
     ) {
         this.txRepository = txRepository;
@@ -76,6 +81,8 @@ public class StripePaymentService {
         this.objectMapper = objectMapper;
         this.stripeSecretKey = stripeSecretKey == null ? "" : stripeSecretKey.trim();
         this.stripeWebhookSecret = stripeWebhookSecret == null ? "" : stripeWebhookSecret.trim();
+        this.flutterwaveSecretKey = flutterwaveSecretKey == null ? "" : flutterwaveSecretKey.trim();
+        this.flutterwaveWebhookHash = flutterwaveWebhookHash == null ? "" : flutterwaveWebhookHash.trim();
         this.frontendUrl = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
@@ -86,8 +93,13 @@ public class StripePaymentService {
         return !stripeSecretKey.isBlank();
     }
 
+    public boolean isFlutterwaveConfigured() {
+        return !flutterwaveSecretKey.isBlank();
+    }
+
     public record CheckoutResult(
             Long transactionId,
+            PaymentProvider provider,
             PaymentType type,
             long amountCents,
             long platformFeeCents,
@@ -99,13 +111,14 @@ public class StripePaymentService {
     ) {}
 
     @Transactional
-    public CheckoutResult createProCheckout(AppUser user) {
+    public CheckoutResult createProCheckout(AppUser user, PaymentProvider provider) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
 
         return createCheckout(
                 managed,
                 null,
+                provider,
                 PaymentType.PRO_SUBSCRIPTION,
                 PRO_PRICE_CENTS,
                 PRO_PRICE_CENTS,
@@ -114,7 +127,7 @@ public class StripePaymentService {
     }
 
     @Transactional
-    public CheckoutResult createBoostCheckout(AppUser user, Long serviceId) {
+    public CheckoutResult createBoostCheckout(AppUser user, Long serviceId, PaymentProvider provider) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
         ServiceListing listing = serviceRepository.findById(serviceId)
@@ -129,6 +142,7 @@ public class StripePaymentService {
         return createCheckout(
                 managed,
                 listing,
+                provider,
                 PaymentType.BOOST_LISTING,
                 BOOST_PRICE_CENTS,
                 BOOST_PRICE_CENTS,
@@ -137,7 +151,7 @@ public class StripePaymentService {
     }
 
     @Transactional
-    public CheckoutResult createBookingCheckout(AppUser user, Long serviceId) {
+    public CheckoutResult createBookingCheckout(AppUser user, Long serviceId, PaymentProvider provider) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
         ServiceListing listing = serviceRepository.findById(serviceId)
@@ -162,6 +176,7 @@ public class StripePaymentService {
         return createCheckout(
                 managed,
                 listing,
+                provider,
                 PaymentType.SERVICE_BOOKING,
                 amountCents,
                 feeCents,
@@ -172,14 +187,18 @@ public class StripePaymentService {
     private CheckoutResult createCheckout(
             AppUser user,
             ServiceListing listing,
+            PaymentProvider provider,
             PaymentType type,
             long amountCents,
             long platformFeeCents,
             String description
     ) {
+        PaymentProvider chosen = provider != null ? provider : PaymentProvider.STRIPE;
+
         PaymentTransaction tx = new PaymentTransaction();
         tx.setUser(user);
         tx.setServiceListing(listing);
+        tx.setProvider(chosen);
         tx.setType(type);
         tx.setStatus(PaymentStatus.PENDING);
         tx.setAmountCents(amountCents);
@@ -188,14 +207,18 @@ public class StripePaymentService {
         tx.setDescription(description);
         tx.setCreatedAt(Instant.now());
 
+        if (chosen == PaymentProvider.FLUTTERWAVE) {
+            return createFlutterwaveCheckout(tx, user, type, amountCents, platformFeeCents, description);
+        }
+
         if (!isStripeConfigured()) {
             tx.setMode("DEMO");
-            tx.setStripeSessionId("demo_" + UUID.randomUUID());
+            tx.setStripeSessionId("demo_stripe_" + UUID.randomUUID());
             tx = txRepository.save(tx);
-            log.info("[PAYMENT][DEMO] Transaction créée id={} type={} amountCents={} user={}",
+            log.info("[PAYMENT][DEMO][STRIPE] Transaction créée id={} type={} amountCents={} user={}",
                     tx.getId(), type, amountCents, user.getUsername());
             return new CheckoutResult(
-                    tx.getId(), type, amountCents, platformFeeCents, "eur", description, true, null, tx.getStripeSessionId()
+                    tx.getId(), PaymentProvider.STRIPE, type, amountCents, platformFeeCents, "eur", description, true, null, tx.getStripeSessionId()
             );
         }
 
@@ -206,7 +229,7 @@ public class StripePaymentService {
         try {
             Map<String, String> params = new LinkedHashMap<>();
             params.put("mode", "payment");
-            params.put("success_url", frontendUrl + "/services?payment=success&session_id={CHECKOUT_SESSION_ID}");
+            params.put("success_url", frontendUrl + "/services?payment=success&provider=STRIPE&session_id={CHECKOUT_SESSION_ID}");
             params.put("cancel_url", frontendUrl + "/services?payment=canceled");
             params.put("line_items[0][price_data][currency]", "eur");
             params.put("line_items[0][price_data][unit_amount]", String.valueOf(amountCents));
@@ -245,7 +268,7 @@ public class StripePaymentService {
             log.info("[PAYMENT][STRIPE] Session créée id={} stripeSession={} type={} user={}",
                     tx.getId(), sessionId, type, user.getUsername());
             return new CheckoutResult(
-                    tx.getId(), type, amountCents, platformFeeCents, "eur", description, false, checkoutUrl, sessionId
+                    tx.getId(), PaymentProvider.STRIPE, type, amountCents, platformFeeCents, "eur", description, false, checkoutUrl, sessionId
             );
         } catch (ResponseStatusException e) {
             throw e;
@@ -257,18 +280,187 @@ public class StripePaymentService {
         }
     }
 
+    private CheckoutResult createFlutterwaveCheckout(
+            PaymentTransaction tx,
+            AppUser user,
+            PaymentType type,
+            long amountCents,
+            long platformFeeCents,
+            String description
+    ) {
+        if (!isFlutterwaveConfigured()) {
+            tx.setMode("DEMO");
+            tx.setStripeSessionId("demo_flw_" + UUID.randomUUID());
+            tx = txRepository.save(tx);
+            log.info("[PAYMENT][DEMO][FLUTTERWAVE] Transaction créée id={} type={} amountCents={} user={}",
+                    tx.getId(), type, amountCents, user.getUsername());
+            return new CheckoutResult(
+                    tx.getId(), PaymentProvider.FLUTTERWAVE, type, amountCents, platformFeeCents, "eur", description, true, null, tx.getStripeSessionId()
+            );
+        }
+
+        // Appel réel à l'API Flutterwave Standard v3
+        String txRef = "flw_" + UUID.randomUUID();
+        tx.setMode("FLUTTERWAVE");
+        tx.setStripeSessionId(txRef);
+        tx = txRepository.save(tx);
+
+        try {
+            Map<String, Object> customer = new LinkedHashMap<>();
+            customer.put("email", (user.getEmail() != null && !user.getEmail().isBlank())
+                    ? user.getEmail()
+                    : user.getUsername() + "@services-hub.local");
+            customer.put("phonenumber", user.getPhone() != null ? user.getPhone() : "");
+            customer.put("name", user.getDisplayName());
+
+            Map<String, Object> customizations = new LinkedHashMap<>();
+            customizations.put("title", "Services Hub");
+            customizations.put("description", description);
+
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("transaction_id", tx.getId());
+            meta.put("payment_type", type.name());
+            meta.put("country", user.getCountry() != null ? user.getCountry() : "France");
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("tx_ref", txRef);
+            body.put("amount", BigDecimal.valueOf(amountCents, 2));
+            body.put("currency", "EUR");
+            body.put("redirect_url", frontendUrl + "/services?payment=success&provider=FLUTTERWAVE");
+            body.put("payment_options", "card,mobilemoneyfranco,mobilemoneycm,mpesa,ussd,banktransfer");
+            body.put("customer", customer);
+            body.put("customizations", customizations);
+            body.put("meta", meta);
+
+            String jsonBody = objectMapper.writeValueAsString(body);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.flutterwave.com/v3/payments"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + flutterwaveSecretKey)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                log.error("[EXCEPTION][FLUTTERWAVE_API] HTTP {} body={}", response.statusCode(), response.body());
+                tx.setStatus(PaymentStatus.FAILED);
+                txRepository.save(tx);
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erreur Flutterwave lors de la création du paiement.");
+            }
+
+            JsonNode json = objectMapper.readTree(response.body());
+            String checkoutUrl = json.path("data").path("link").asText();
+            if (checkoutUrl == null || checkoutUrl.isBlank()) {
+                log.error("[EXCEPTION][FLUTTERWAVE_API] Lien de paiement absent dans la réponse : {}", response.body());
+                tx.setStatus(PaymentStatus.FAILED);
+                txRepository.save(tx);
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Réponse Flutterwave invalide (lien de paiement manquant).");
+            }
+
+            log.info("[PAYMENT][FLUTTERWAVE] Session créée id={} txRef={} type={} user={}",
+                    tx.getId(), txRef, type, user.getUsername());
+            return new CheckoutResult(
+                    tx.getId(), PaymentProvider.FLUTTERWAVE, type, amountCents, platformFeeCents, "eur", description, false, checkoutUrl, txRef
+            );
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("[EXCEPTION][FLUTTERWAVE_CALL] Échec appel Flutterwave v3", e);
+            tx.setStatus(PaymentStatus.FAILED);
+            txRepository.save(tx);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Impossible de joindre l'API Flutterwave.");
+        }
+    }
+
     @Transactional
     public PaymentTransaction confirmDemoTransaction(Long transactionId, AppUser currentUser) {
-        if (isStripeConfigured()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Le mode démo est désactivé lorsque Stripe est configuré.");
-        }
         PaymentTransaction tx = txRepository.findById(transactionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction introuvable."));
+
+        boolean providerConfigured = tx.getProvider() == PaymentProvider.FLUTTERWAVE
+                ? isFlutterwaveConfigured()
+                : isStripeConfigured();
+        if (providerConfigured) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Le mode démo est désactivé lorsque " + tx.getProvider().name() + " est configuré.");
+        }
 
         if (!tx.getUser().getId().equals(currentUser.getId()) && currentUser.getRole() != Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cette transaction ne vous appartient pas.");
         }
         return fulfillTransaction(tx);
+    }
+
+    @Transactional
+    public PaymentTransaction confirmFlutterwaveTransaction(String flwTransactionId, String txRef, AppUser currentUser) {
+        PaymentTransaction tx = txRepository.findByStripeSessionId(txRef)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction Flutterwave introuvable."));
+
+        if (!tx.getUser().getId().equals(currentUser.getId()) && currentUser.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cette transaction ne vous appartient pas.");
+        }
+        if (tx.getStatus() == PaymentStatus.PAID) {
+            return tx;
+        }
+        if (!isFlutterwaveConfigured()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Flutterwave n'est pas configuré.");
+        }
+
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.flutterwave.com/v3/transactions/"
+                            + URLEncoder.encode(flwTransactionId, StandardCharsets.UTF_8) + "/verify"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + flutterwaveSecretKey)
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                log.error("[EXCEPTION][FLUTTERWAVE_VERIFY] HTTP {} body={}", response.statusCode(), response.body());
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Impossible de vérifier le paiement auprès de Flutterwave.");
+            }
+
+            JsonNode data = objectMapper.readTree(response.body()).path("data");
+            String flwStatus = data.path("status").asText();
+            String returnedRef = data.path("tx_ref").asText();
+            if (!"successful".equalsIgnoreCase(flwStatus) || !txRef.equals(returnedRef)) {
+                throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                        "Le paiement Flutterwave n'est pas confirmé (" + flwStatus + ").");
+            }
+            return fulfillTransaction(tx);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("[EXCEPTION][FLUTTERWAVE_VERIFY] Erreur vérification Flutterwave", e);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erreur lors de la vérification Flutterwave.");
+        }
+    }
+
+    @Transactional
+    public void handleFlutterwaveWebhook(String payload, String verifHash) {
+        if (!flutterwaveWebhookHash.isBlank()) {
+            if (verifHash == null || !MessageDigest.isEqual(
+                    flutterwaveWebhookHash.getBytes(StandardCharsets.UTF_8),
+                    verifHash.getBytes(StandardCharsets.UTF_8))) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "En-tête verif-hash Flutterwave invalide.");
+            }
+        }
+
+        try {
+            JsonNode root = objectMapper.readTree(payload);
+            String event = root.path("event").asText();
+            JsonNode data = root.path("data");
+            if ("charge.completed".equalsIgnoreCase(event)
+                    && "successful".equalsIgnoreCase(data.path("status").asText())) {
+                String txRef = data.path("tx_ref").asText();
+                txRepository.findByStripeSessionId(txRef).ifPresent(this::fulfillTransaction);
+            }
+        } catch (Exception e) {
+            log.error("[EXCEPTION][FLUTTERWAVE_WEBHOOK] Impossible de traiter le webhook Flutterwave", e);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook Flutterwave invalide.");
+        }
     }
 
     @Transactional
