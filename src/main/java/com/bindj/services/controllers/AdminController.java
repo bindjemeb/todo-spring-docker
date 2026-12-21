@@ -66,6 +66,7 @@ public class AdminController {
             String email,
             String phone,
             String country,
+            String countryCode,
             Role role,
             boolean pro,
             Instant proUntil
@@ -78,6 +79,7 @@ public class AdminController {
                     u.getEmail(),
                     u.getPhone(),
                     u.getCountry(),
+                    u.getCountryCode(),
                     u.getRole(),
                     u.isPro(),
                     u.getProUntil()

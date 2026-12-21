@@ -1,5 +1,6 @@
 package com.bindj.services;
 
+import com.bindj.services.controllers.AuthController;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.Category;
 import com.bindj.services.entities.ServiceListing;
@@ -84,11 +85,27 @@ public class ServiceDataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        AppUser p1 = ensureUser("amina.diallo", "Amina Diallo", "amina.diallo@demo.local", "+33610000001", "Sénégal", Role.PUBLISHER);
-        AppUser p2 = ensureUser("kwame.mensah", "Kwame Mensah", "kwame.mensah@demo.local", "+33610000002", "Côte d'Ivoire", Role.PUBLISHER);
-        AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", "Cameroun", Role.PUBLISHER);
-        AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", "France", Role.PUBLISHER);
-        AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", "Cameroun", Role.CLIENT);
+        AppUser p1 = ensureUser("amina.diallo", "Amina Diallo", "amina.diallo@demo.local", "+33610000001", "Sénégal", "SN", Role.PUBLISHER);
+        AppUser p2 = ensureUser("kwame.mensah", "Kwame Mensah", "kwame.mensah@demo.local", "+33610000002", "Côte d'Ivoire", "CI", Role.PUBLISHER);
+        AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", "Cameroun", "CM", Role.PUBLISHER);
+        AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", "France", "FR", Role.PUBLISHER);
+        AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", "Cameroun", "CM", Role.CLIENT);
+
+        // Complète le pays et le code pays sur tous les comptes existants qui n'en ont pas encore
+        for (AppUser u : userRepository.findAll()) {
+            boolean dirty = false;
+            if (u.getCountry() == null || u.getCountry().isBlank()) {
+                u.setCountry("France");
+                dirty = true;
+            }
+            if (u.getCountryCode() == null || u.getCountryCode().isBlank()) {
+                u.setCountryCode(AuthController.resolveCountryCode(null, u.getCountry()));
+                dirty = true;
+            }
+            if (dirty) {
+                userRepository.save(u);
+            }
+        }
 
         // Active le statut Pro sur Amina Diallo pour la démo
         if (!p1.isPro()) {
@@ -260,14 +277,19 @@ public class ServiceDataSeeder implements CommandLineRunner {
         }
     }
 
-    private AppUser ensureUser(String username, String displayName, String email, String phone, String country, Role role) {
+    private AppUser ensureUser(String username, String displayName, String email, String phone, String country, String countryCode, Role role) {
         AppUser existing = userRepository.findByUsernameIgnoreCase(username).orElse(null);
         if (existing != null) {
+            boolean dirty = false;
             if (existing.getCountry() == null || existing.getCountry().isBlank()) {
                 existing.setCountry(country);
-                return userRepository.save(existing);
+                dirty = true;
             }
-            return existing;
+            if (existing.getCountryCode() == null || existing.getCountryCode().isBlank()) {
+                existing.setCountryCode(countryCode);
+                dirty = true;
+            }
+            return dirty ? userRepository.save(existing) : existing;
         }
         AppUser user = new AppUser(
                 username,
@@ -278,6 +300,7 @@ public class ServiceDataSeeder implements CommandLineRunner {
                 role
         );
         user.setCountry(country);
+        user.setCountryCode(countryCode);
         return userRepository.save(user);
     }
 }

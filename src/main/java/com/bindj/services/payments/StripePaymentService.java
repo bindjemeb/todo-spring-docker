@@ -321,6 +321,7 @@ public class StripePaymentService {
             meta.put("transaction_id", tx.getId());
             meta.put("payment_type", type.name());
             meta.put("country", user.getCountry() != null ? user.getCountry() : "France");
+            meta.put("country_code", user.getCountryCode() != null ? user.getCountryCode() : "FR");
 
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("tx_ref", txRef);

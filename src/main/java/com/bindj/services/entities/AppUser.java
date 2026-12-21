@@ -36,6 +36,9 @@ public class AppUser {
     @Column(length = 80)
     private String country;
 
+    @Column(length = 8)
+    private String countryCode;
+
     @JsonIgnore
     @Column(nullable = false)
     private String passwordHash;
@@ -108,6 +111,14 @@ public class AppUser {
 
     public void setCountry(String country) {
         this.country = country;
+    }
+
+    public String getCountryCode() {
+        return countryCode;
+    }
+
+    public void setCountryCode(String countryCode) {
+        this.countryCode = countryCode;
     }
 
     public String getPasswordHash() {

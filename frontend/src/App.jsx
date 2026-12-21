@@ -42,60 +42,58 @@ const PAYMENT_PROVIDER_LABELS = {
 };
 
 const COUNTRIES = [
-  'France',
-  'Cameroun',
-  "Côte d'Ivoire",
-  'Sénégal',
-  'Bénin',
-  'Togo',
-  'Gabon',
-  'Congo',
-  'RD Congo',
-  'Mali',
-  'Burkina Faso',
-  'Niger',
-  'Guinée',
-  'Tchad',
-  'Maroc',
-  'Tunisie',
-  'Algérie',
-  'Nigeria',
-  'Ghana',
-  'Kenya',
-  'Afrique du Sud',
-  'Belgique',
-  'Suisse',
-  'Canada',
-  'Royaume-Uni',
-  'États-Unis',
-  'Autre',
+  { code: 'FR', name: 'France', dial: '+33', africa: false },
+  { code: 'CM', name: 'Cameroun', dial: '+237', africa: true },
+  { code: 'CI', name: "Côte d'Ivoire", dial: '+225', africa: true },
+  { code: 'SN', name: 'Sénégal', dial: '+221', africa: true },
+  { code: 'BJ', name: 'Bénin', dial: '+229', africa: true },
+  { code: 'TG', name: 'Togo', dial: '+228', africa: true },
+  { code: 'GA', name: 'Gabon', dial: '+241', africa: true },
+  { code: 'CG', name: 'Congo', dial: '+242', africa: true },
+  { code: 'CD', name: 'RD Congo', dial: '+243', africa: true },
+  { code: 'ML', name: 'Mali', dial: '+223', africa: true },
+  { code: 'BF', name: 'Burkina Faso', dial: '+226', africa: true },
+  { code: 'NE', name: 'Niger', dial: '+227', africa: true },
+  { code: 'GN', name: 'Guinée', dial: '+224', africa: true },
+  { code: 'TD', name: 'Tchad', dial: '+235', africa: true },
+  { code: 'MA', name: 'Maroc', dial: '+212', africa: true },
+  { code: 'TN', name: 'Tunisie', dial: '+216', africa: true },
+  { code: 'DZ', name: 'Algérie', dial: '+213', africa: true },
+  { code: 'NG', name: 'Nigeria', dial: '+234', africa: true },
+  { code: 'GH', name: 'Ghana', dial: '+233', africa: true },
+  { code: 'KE', name: 'Kenya', dial: '+254', africa: true },
+  { code: 'ZA', name: 'Afrique du Sud', dial: '+27', africa: true },
+  { code: 'BE', name: 'Belgique', dial: '+32', africa: false },
+  { code: 'CH', name: 'Suisse', dial: '+41', africa: false },
+  { code: 'CA', name: 'Canada', dial: '+1', africa: false },
+  { code: 'GB', name: 'Royaume-Uni', dial: '+44', africa: false },
+  { code: 'US', name: 'États-Unis', dial: '+1', africa: false },
+  { code: 'XX', name: 'Autre', dial: '+', africa: false },
 ];
 
-const AFRICAN_COUNTRIES = new Set([
-  'Cameroun',
-  "Côte d'Ivoire",
-  'Sénégal',
-  'Bénin',
-  'Togo',
-  'Gabon',
-  'Congo',
-  'RD Congo',
-  'Mali',
-  'Burkina Faso',
-  'Niger',
-  'Guinée',
-  'Tchad',
-  'Maroc',
-  'Tunisie',
-  'Algérie',
-  'Nigeria',
-  'Ghana',
-  'Kenya',
-  'Afrique du Sud',
-]);
+function findCountry(countryCode, countryName) {
+  if (countryCode) {
+    const byCode = COUNTRIES.find((c) => c.code === countryCode.toUpperCase());
+    if (byCode) return byCode;
+  }
+  if (countryName) {
+    const lower = countryName.trim().toLowerCase();
+    const byName = COUNTRIES.find((c) => c.name.toLowerCase() === lower);
+    if (byName) return byName;
+  }
+  return COUNTRIES[0];
+}
 
-function isAfricanCountry(country) {
-  return Boolean(country && AFRICAN_COUNTRIES.has(country));
+function isAfricanCountry(countryName, countryCode) {
+  return findCountry(countryCode, countryName).africa;
+}
+
+function formatCountryLabel(countryName, countryCode) {
+  if (!countryName && !countryCode) return '—';
+  const entry = findCountry(countryCode, countryName);
+  const label = countryName || entry.name;
+  const code = countryCode || entry.code;
+  return code ? `${label} (${code})` : label;
 }
 
 function formatFcfaFromCents(cents) {
@@ -156,6 +154,7 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [country, setCountry] = useState('France');
+  const [countryCode, setCountryCode] = useState('FR');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [registerRole, setRegisterRole] = useState('CLIENT');
@@ -210,6 +209,7 @@ export default function App() {
   const [profileEmail, setProfileEmail] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
   const [profileCountry, setProfileCountry] = useState('France');
+  const [profileCountryCode, setProfileCountryCode] = useState('FR');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
@@ -360,6 +360,7 @@ export default function App() {
         email: profile.email || '',
         phone: profile.phone || '',
         country: profile.country || 'France',
+        countryCode: profile.countryCode || findCountry(null, profile.country).code,
         role: profile.role,
         pro: Boolean(profile.pro),
         proUntil: profile.proUntil || null,
@@ -399,6 +400,7 @@ export default function App() {
             (profile.email || '') !== (session.email || '') ||
             (profile.phone || '') !== (session.phone || '') ||
             (profile.country || '') !== (session.country || '') ||
+            (profile.countryCode || '') !== (session.countryCode || '') ||
             Boolean(profile.pro) !== Boolean(session.pro) ||
             (profile.proUntil || null) !== (session.proUntil || null)
           ) {
@@ -409,6 +411,7 @@ export default function App() {
               email: profile.email || '',
               phone: profile.phone || '',
               country: profile.country || 'France',
+              countryCode: profile.countryCode || findCountry(null, profile.country).code,
               role: profile.role,
               pro: Boolean(profile.pro),
               proUntil: profile.proUntil || null,
@@ -618,7 +621,9 @@ export default function App() {
       navigate('login');
       return;
     }
-    setSelectedProvider(isAfricanCountry(session?.country) ? 'FLUTTERWAVE' : 'STRIPE');
+    setSelectedProvider(
+      isAfricanCountry(session?.country, session?.countryCode) ? 'FLUTTERWAVE' : 'STRIPE'
+    );
     setDemoCheckout(null);
     setPendingCheckout({ endpoint, title, amountCents, isBooking });
   }
@@ -705,7 +710,7 @@ export default function App() {
   function renderDemoCheckoutModal() {
     // Étape 1 : Choix du partenaire de paiement (Stripe ou Flutterwave)
     if (pendingCheckout && !demoCheckout) {
-      const africaUser = isAfricanCountry(session?.country);
+      const africaUser = isAfricanCountry(session?.country, session?.countryCode);
       const showFcfa = africaUser || selectedProvider === 'FLUTTERWAVE';
       const estimatedFeeCents = pendingCheckout.isBooking
         ? Math.max(50, Math.round(pendingCheckout.amountCents * ((paymentConfig.commissionPercent || 10) / 100)))
@@ -788,7 +793,7 @@ export default function App() {
                   <div className="provider-badges">
                     {africaUser && (
                       <span className="recommended-pill flw">
-                        Recommandé ({session?.country})
+                        Recommandé ({formatCountryLabel(session?.country, session?.countryCode)})
                       </span>
                     )}
                     <span className="mode-pill">
@@ -1263,6 +1268,7 @@ export default function App() {
           email: email.trim(),
           phone: phone.trim(),
           country: country.trim() || 'France',
+          countryCode: countryCode || findCountry(null, country).code,
           displayName: displayName.trim(),
           password,
           role: registerRole,
@@ -1296,6 +1302,7 @@ export default function App() {
         email: data.email || '',
         phone: data.phone || '',
         country: data.country || 'France',
+        countryCode: data.countryCode || findCountry(null, data.country).code,
         role: nextRole,
         pro: Boolean(data.pro),
         proUntil: data.proUntil || null,
@@ -1304,6 +1311,7 @@ export default function App() {
       setEmail('');
       setPhone('');
       setCountry('France');
+      setCountryCode('FR');
       setDisplayName('');
       setPassword('');
       setActiveTab(defaultTabForRole(nextRole));
@@ -1655,11 +1663,21 @@ export default function App() {
       setProfileDisplayName(session.displayName || '');
       setProfileEmail(session.email || '');
       setProfilePhone(session.phone || '');
-      setProfileCountry(session.country || 'France');
+      const resolved = findCountry(session.countryCode, session.country);
+      setProfileCountry(session.country || resolved.name);
+      setProfileCountryCode(session.countryCode || resolved.code);
       setCurrentPassword('');
       setNewPassword('');
     }
-  }, [route, session?.displayName, session?.email, session?.phone, session?.country, session?.token]);
+  }, [
+    route,
+    session?.displayName,
+    session?.email,
+    session?.phone,
+    session?.country,
+    session?.countryCode,
+    session?.token,
+  ]);
 
   async function handleUpdateProfile(e) {
     e.preventDefault();
@@ -1677,6 +1695,7 @@ export default function App() {
         email: profileEmail.trim(),
         phone: profilePhone.trim(),
         country: profileCountry.trim() || 'France',
+        countryCode: profileCountryCode || findCountry(null, profileCountry).code,
         currentPassword: currentPassword || null,
         newPassword: newPassword || null,
       };
@@ -1705,6 +1724,7 @@ export default function App() {
         email: updated.email || '',
         phone: updated.phone || '',
         country: updated.country || 'France',
+        countryCode: updated.countryCode || findCountry(null, updated.country).code,
         role: updated.role || session.role,
         pro: Boolean(updated.pro),
         proUntil: updated.proUntil || null,
@@ -2733,32 +2753,36 @@ export default function App() {
                 </label>
 
                 <label className="field">
+                  <span>Pays &amp; Code pays *</span>
+                  <select
+                    value={countryCode}
+                    onChange={(e) => {
+                      const chosen = findCountry(e.target.value, null);
+                      setCountryCode(chosen.code);
+                      setCountry(chosen.name);
+                    }}
+                    disabled={authLoading}
+                    required
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} — {c.name} ({c.dial})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
                   <span>Téléphone (unique) *</span>
                   <input
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="ex. 06 12 34 56 78 ou +237 6 12 34 56 78"
+                    placeholder={`ex. ${findCountry(countryCode, country).dial} 6 12 34 56 78`}
                     autoComplete="tel"
                     required
                     disabled={authLoading}
                   />
-                </label>
-
-                <label className="field">
-                  <span>Pays *</span>
-                  <select
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    disabled={authLoading}
-                    required
-                  >
-                    {COUNTRIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
                 </label>
 
                 <label className="field">
@@ -2856,7 +2880,7 @@ export default function App() {
             </div>
             <div>
               <span>Pays</span>
-              <strong>🌍 {session.country || 'France'}</strong>
+              <strong>🌍 {formatCountryLabel(session.country || 'France', session.countryCode)}</strong>
             </div>
             <div>
               <span>Abonnement</span>
@@ -2930,31 +2954,35 @@ export default function App() {
             </label>
 
             <label className="field">
+              <span>Pays &amp; Code pays *</span>
+              <select
+                value={profileCountryCode}
+                onChange={(e) => {
+                  const chosen = findCountry(e.target.value, null);
+                  setProfileCountryCode(chosen.code);
+                  setProfileCountry(chosen.name);
+                }}
+                disabled={profileSaving}
+                required
+              >
+                {COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} — {c.name} ({c.dial})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
               <span>Téléphone (unique) *</span>
               <input
                 type="tel"
                 value={profilePhone}
                 onChange={(e) => setProfilePhone(e.target.value)}
-                placeholder="ex. 06 12 34 56 78 ou +237 6 12 34 56 78"
+                placeholder={`ex. ${findCountry(profileCountryCode, profileCountry).dial} 6 12 34 56 78`}
                 required
                 disabled={profileSaving}
               />
-            </label>
-
-            <label className="field">
-              <span>Pays *</span>
-              <select
-                value={profileCountry}
-                onChange={(e) => setProfileCountry(e.target.value)}
-                disabled={profileSaving}
-                required
-              >
-                {COUNTRIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
             </label>
 
             <div className="password-box">
@@ -3043,8 +3071,10 @@ export default function App() {
                   <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
                     {ROLE_LABELS[userRole] || userRole}
                   </span>
-                  {session.country && (
-                    <span className="country-pill">🌍 {session.country}</span>
+                  {(session.country || session.countryCode) && (
+                    <span className="country-pill">
+                      🌍 {formatCountryLabel(session.country, session.countryCode)}
+                    </span>
                   )}
                   {isPro && <span className="pro-badge">✨ PRO</span>}
                 </>
@@ -3777,7 +3807,7 @@ export default function App() {
                           <td>{u.displayName}</td>
                           <td>{u.email || '—'}</td>
                           <td>{u.phone || '—'}</td>
-                          <td>{u.country || '—'}</td>
+                          <td>{formatCountryLabel(u.country, u.countryCode)}</td>
                           <td>
                             {u.pro ? (
                               <span className="pro-badge" title={u.proUntil ? `Jusqu'au ${formatShortDate(u.proUntil)}` : 'Admin'}>
