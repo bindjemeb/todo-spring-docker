@@ -126,6 +126,14 @@ public class ServiceController {
                 .toList();
     }
 
+    @GetMapping("/{id:\\d+}")
+    @Operation(summary = "Consulter le détail d'une annonce (public, sans connexion requise)")
+    public ServiceDto findById(@PathVariable Long id) {
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+        return toDto(listing);
+    }
+
     @GetMapping("/my-announcements")
     @Operation(summary = "Lister les annonces que j'ai déposées (PUBLISHER / ADMIN)")
     @SecurityRequirement(name = "bearerAuth")

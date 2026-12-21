@@ -30,17 +30,25 @@ function loadStoredSession() {
   }
 }
 
-function getRouteFromPath(pathname) {
-  if (pathname === '/connexion') return 'login';
-  if (pathname === '/inscription') return 'register';
-  if (pathname === '/profil') return 'profile';
-  if (pathname === '/services' || pathname === '/taches') return 'services';
-  return 'home';
+function parseRoute(pathname) {
+  if (pathname === '/connexion') return { name: 'login', serviceId: null };
+  if (pathname === '/inscription') return { name: 'register', serviceId: null };
+  if (pathname === '/profil') return { name: 'profile', serviceId: null };
+  const detailMatch = pathname.match(/^\/services\/(\d+)$/);
+  if (detailMatch) return { name: 'detail', serviceId: Number(detailMatch[1]) };
+  if (pathname === '/services' || pathname === '/taches') return { name: 'services', serviceId: null };
+  return { name: 'home', serviceId: null };
 }
 
 export default function App() {
   const [session, setSession] = useState(loadStoredSession);
-  const [route, setRoute] = useState(() => getRouteFromPath(window.location.pathname));
+  const initialRoute = parseRoute(window.location.pathname);
+  const [route, setRoute] = useState(initialRoute.name);
+  const [detailServiceId, setDetailServiceId] = useState(initialRoute.serviceId);
+  const [detailService, setDetailService] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [detailPhotoIndex, setDetailPhotoIndex] = useState(0);
 
   // Auth form state
   const [username, setUsername] = useState('');
@@ -111,7 +119,7 @@ export default function App() {
   const canPublish = userRole === 'PUBLISHER' || isAdmin;
   const canBook = Boolean(session?.token);
 
-  function navigate(nextRoute) {
+  function navigate(nextRoute, serviceId = null) {
     const pathMap = {
       home: '/',
       login: '/connexion',
@@ -119,11 +127,15 @@ export default function App() {
       profile: '/profil',
       services: '/services',
     };
-    const nextPath = pathMap[nextRoute] || '/';
+    const nextPath =
+      nextRoute === 'detail' && serviceId ? `/services/${serviceId}` : pathMap[nextRoute] || '/';
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath);
     }
     setRoute(nextRoute);
+    setDetailServiceId(nextRoute === 'detail' ? serviceId : null);
+    setDetailPhotoIndex(0);
+    setDetailError('');
     setAuthError('');
     setProfileError('');
     setProfileSuccess('');
@@ -131,7 +143,10 @@ export default function App() {
 
   useEffect(() => {
     function onPopState() {
-      setRoute(getRouteFromPath(window.location.pathname));
+      const parsed = parseRoute(window.location.pathname);
+      setRoute(parsed.name);
+      setDetailServiceId(parsed.serviceId);
+      setDetailPhotoIndex(0);
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -232,6 +247,36 @@ export default function App() {
       // ignore initial load error; handled by main alert if API down
     }
   }
+
+  async function loadServiceDetail(id) {
+    if (!id) return;
+    try {
+      setDetailLoading(true);
+      setDetailError('');
+      const res = await fetch(`${SERVICES_API}/${id}`, { headers: authHeaders() });
+      if (!res.ok) {
+        setDetailService(null);
+        setDetailError(
+          res.status === 404
+            ? "Cette annonce est introuvable ou a été supprimée."
+            : "Impossible de charger le détail de cette annonce."
+        );
+        return;
+      }
+      const data = await res.json();
+      setDetailService(data);
+    } catch {
+      setDetailError("Impossible de contacter l'API Spring Boot.");
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (route === 'detail' && detailServiceId) {
+      loadServiceDetail(detailServiceId);
+    }
+  }, [route, detailServiceId, session?.token]);
 
   async function loadServices() {
     try {
@@ -720,9 +765,16 @@ export default function App() {
       }
       if (method === 'DELETE') {
         setServices((prev) => prev.filter((s) => s.id !== id));
+        if (detailService?.id === id) {
+          setDetailService(null);
+          navigate('home');
+        }
       } else {
         const updated = await res.json();
         setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+        if (detailService?.id === id) {
+          setDetailService(updated);
+        }
       }
     } catch {
       setError("Erreur réseau lors de l'action sur le service.");
@@ -1090,7 +1142,18 @@ export default function App() {
                             : 'À convenir'}
                         </span>
                       </div>
-                      <h3>{service.title}</h3>
+                      <h3>
+                        <a
+                          href={`/services/${service.id}`}
+                          className="service-title-link"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate('detail', service.id);
+                          }}
+                        >
+                          {service.title}
+                        </a>
+                      </h3>
                       <div className="home-listing-meta">
                         <span>{service.category}</span>
                         {service.location && <span>• 📍 {service.location}</span>}
@@ -1103,40 +1166,48 @@ export default function App() {
                           Par <strong>{service.publisherDisplayName}</strong>
                           {isPub && <span className="me-pill">Vous</span>}
                         </span>
-                        {session?.token && (
-                          <div className="home-listing-actions">
-                            {!isPub && canBook && (
-                              <button
-                                type="button"
-                                className="contact-btn"
-                                disabled={busy}
-                                onClick={() => openMessagingForService(service)}
-                              >
-                                💬 Contacter
-                              </button>
-                            )}
-                            {service.status === 'OPEN' && !isPub && canBook && (
-                              <button
-                                type="button"
-                                className="book-btn"
-                                disabled={busy}
-                                onClick={() => handleServiceAction(service.id, 'book')}
-                              >
-                                {busy ? '...' : 'Réserver'}
-                              </button>
-                            )}
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                className="delete-btn"
-                                disabled={busy}
-                                onClick={() => handleServiceAction(service.id, '', 'DELETE')}
-                              >
-                                Supprimer
-                              </button>
-                            )}
-                          </div>
-                        )}
+                        <div className="home-listing-actions">
+                          <a
+                            href={`/services/${service.id}`}
+                            className="view-service-link"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigate('detail', service.id);
+                            }}
+                          >
+                            👁️ Voir
+                          </a>
+                          {session?.token && !isPub && canBook && (
+                            <button
+                              type="button"
+                              className="contact-btn"
+                              disabled={busy}
+                              onClick={() => openMessagingForService(service)}
+                            >
+                              💬 Contacter
+                            </button>
+                          )}
+                          {session?.token && service.status === 'OPEN' && !isPub && canBook && (
+                            <button
+                              type="button"
+                              className="book-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, 'book')}
+                            >
+                              {busy ? '...' : 'Réserver'}
+                            </button>
+                          )}
+                          {session?.token && isAdmin && (
+                            <button
+                              type="button"
+                              className="delete-btn"
+                              disabled={busy}
+                              onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                            >
+                              Supprimer
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </article>
@@ -1167,6 +1238,267 @@ export default function App() {
           </div>
         </footer>
         </div>
+
+        {lightbox && (
+          <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+            <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="lightbox-close"
+                onClick={() => setLightbox(null)}
+                aria-label="Fermer"
+              >
+                ×
+              </button>
+              <img
+                src={lightbox.urls[lightbox.index]}
+                alt={`${lightbox.title} - photo ${lightbox.index + 1}`}
+              />
+              <div className="lightbox-footer">
+                <span>
+                  {lightbox.title} ({lightbox.index + 1}/{lightbox.urls.length})
+                </span>
+                {lightbox.urls.length > 1 && (
+                  <div className="lightbox-nav">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox((prev) => ({
+                          ...prev,
+                          index: (prev.index - 1 + prev.urls.length) % prev.urls.length,
+                        }))
+                      }
+                    >
+                      ‹ Précédente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox((prev) => ({
+                          ...prev,
+                          index: (prev.index + 1) % prev.urls.length,
+                        }))
+                      }
+                    >
+                      Suivante ›
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 1 bis. Page publique de détail d'un service (/services/:id) — accessible même sans être connecté
+  if (route === 'detail') {
+    const photos = detailService?.photoUrls || [];
+    const safeIndex = detailPhotoIndex < photos.length ? detailPhotoIndex : 0;
+    const isPub = Boolean(
+      session?.username && detailService && detailService.publisherUsername === session.username
+    );
+    const isCli = Boolean(
+      session?.username && detailService && detailService.clientUsername === session.username
+    );
+    const busy = detailService && actionId === detailService.id;
+
+    return (
+      <div className="page">
+        <main className="card detail-card">
+          <div className="detail-top-bar">
+            <a href="/" className="back-link" onClick={(e) => handleNavClick(e, 'home')}>
+              ← Retour aux annonces
+            </a>
+            <div className="header-actions">
+              {session?.token ? (
+                <>
+                  <a
+                    href="/services"
+                    className="secondary-link"
+                    onClick={(e) => handleNavClick(e, 'services')}
+                  >
+                    Mon espace
+                  </a>
+                  <button type="button" className="logout-btn" onClick={handleLogout}>
+                    Déconnexion
+                  </button>
+                </>
+              ) : (
+                <>
+                  <a
+                    href="/connexion"
+                    className="secondary-link"
+                    onClick={(e) => handleNavClick(e, 'login')}
+                  >
+                    Se connecter
+                  </a>
+                  <a
+                    href="/inscription"
+                    className="publish-toggle-btn"
+                    onClick={(e) => handleNavClick(e, 'register')}
+                  >
+                    Créer un compte
+                  </a>
+                </>
+              )}
+            </div>
+          </div>
+
+          {error && <div className="alert">{error}</div>}
+
+          {detailLoading ? (
+            <p className="empty">Chargement de l&apos;annonce...</p>
+          ) : detailError || !detailService ? (
+            <div className="alert">{detailError || 'Annonce introuvable.'}</div>
+          ) : (
+            <div className="detail-content">
+              {photos.length > 0 && (
+                <div className="detail-photos">
+                  <div
+                    className="detail-main-photo"
+                    onClick={() =>
+                      setLightbox({
+                        urls: photos,
+                        index: safeIndex,
+                        title: detailService.title,
+                      })
+                    }
+                    title="Cliquer pour agrandir"
+                  >
+                    <img src={photos[safeIndex]} alt={detailService.title} />
+                  </div>
+                  {photos.length > 1 && (
+                    <div className="detail-thumbs">
+                      {photos.map((url, idx) => (
+                        <button
+                          type="button"
+                          key={url}
+                          className={`detail-thumb-btn ${idx === safeIndex ? 'active' : ''}`}
+                          onClick={() => setDetailPhotoIndex(idx)}
+                        >
+                          <img src={url} alt={`Photo ${idx + 1}`} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="detail-header-row">
+                <div className="service-meta">
+                  <span className={`status-badge status-${detailService.status.toLowerCase()}`}>
+                    {STATUS_LABELS[detailService.status] || detailService.status}
+                  </span>
+                  <span className="category-badge">{detailService.category}</span>
+                  {detailService.location && (
+                    <span className="location-badge">📍 {detailService.location}</span>
+                  )}
+                </div>
+                <div className="detail-price">
+                  {detailService.price !== null && detailService.price !== undefined
+                    ? `${Number(detailService.price).toFixed(2).replace(/\.00$/, '')} €`
+                    : 'Prix à convenir'}
+                </div>
+              </div>
+
+              <h1 className="detail-title">{detailService.title}</h1>
+
+              {detailService.description ? (
+                <p className="detail-description">{detailService.description}</p>
+              ) : (
+                <p className="detail-description muted">Aucune description complémentaire.</p>
+              )}
+
+              <div className="detail-info-grid">
+                <div>
+                  <span>Déposeur d&apos;annonce</span>
+                  <strong>
+                    {detailService.publisherDisplayName} (@{detailService.publisherUsername})
+                    {isPub && <span className="me-pill">Vous</span>}
+                  </strong>
+                </div>
+                <div>
+                  <span>Publiée le</span>
+                  <strong>
+                    {detailService.createdAt
+                      ? new Date(detailService.createdAt).toLocaleDateString('fr-FR', {
+                          day: '2-digit',
+                          month: 'long',
+                          year: 'numeric',
+                        })
+                      : '—'}
+                  </strong>
+                </div>
+                {detailService.clientUsername && (
+                  <div>
+                    <span>Réservée par</span>
+                    <strong>
+                      {detailService.clientDisplayName} (@{detailService.clientUsername})
+                      {isCli && <span className="me-pill client-pill">Vous</span>}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              {session?.token && (
+                <div className="service-actions">
+                  {!isPub && canBook && (
+                    <button
+                      type="button"
+                      className="contact-btn"
+                      disabled={busy}
+                      onClick={() => openMessagingForService(detailService)}
+                    >
+                      💬 Contacter le producteur
+                    </button>
+                  )}
+                  {detailService.status === 'OPEN' && !isPub && canBook && (
+                    <button
+                      type="button"
+                      className="book-btn"
+                      disabled={busy}
+                      onClick={() => handleServiceAction(detailService.id, 'book')}
+                    >
+                      {busy ? 'Réservation...' : 'Réserver ce service'}
+                    </button>
+                  )}
+                  {detailService.status === 'RESERVED' && (isPub || isCli || isAdmin) && (
+                    <>
+                      <button
+                        type="button"
+                        className="complete-btn"
+                        disabled={busy}
+                        onClick={() => handleServiceAction(detailService.id, 'complete')}
+                      >
+                        ✓ Marquer terminé
+                      </button>
+                      <button
+                        type="button"
+                        className="cancel-btn"
+                        disabled={busy}
+                        onClick={() => handleServiceAction(detailService.id, 'cancel')}
+                      >
+                        Annuler la réservation
+                      </button>
+                    </>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="delete-btn"
+                      disabled={busy}
+                      onClick={() => handleServiceAction(detailService.id, '', 'DELETE')}
+                    >
+                      Supprimer l&apos;annonce (Admin)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
 
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
@@ -2140,6 +2472,16 @@ export default function App() {
                       </div>
 
                       <div className="service-actions">
+                        <a
+                          href={`/services/${service.id}`}
+                          className="view-service-link"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate('detail', service.id);
+                          }}
+                        >
+                          👁️ Voir l&apos;annonce
+                        </a>
                         {!isPublisher && (!session?.token || canBook) && (
                           <button
                             type="button"

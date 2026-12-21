@@ -3,20 +3,28 @@ package com.bindj.services;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.Category;
 import com.bindj.services.entities.ServiceListing;
+import com.bindj.services.entities.ServicePhoto;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
+import com.bindj.services.repositories.ServicePhotoRepository;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Component
 @Order(30)
@@ -25,17 +33,20 @@ public class ServiceDataSeeder implements CommandLineRunner {
     private final AppUserRepository userRepository;
     private final CategoryRepository categoryRepository;
     private final ServiceListingRepository serviceRepository;
+    private final ServicePhotoRepository photoRepository;
     private final PasswordEncoder passwordEncoder;
 
     public ServiceDataSeeder(
             AppUserRepository userRepository,
             CategoryRepository categoryRepository,
             ServiceListingRepository serviceRepository,
+            ServicePhotoRepository photoRepository,
             PasswordEncoder passwordEncoder
     ) {
         this.userRepository = userRepository;
         this.categoryRepository = categoryRepository;
         this.serviceRepository = serviceRepository;
+        this.photoRepository = photoRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -142,6 +153,52 @@ public class ServiceDataSeeder implements CommandLineRunner {
 
             serviceRepository.save(listing);
         }
+
+        // Ajoute une vraie photo en base (service_photos) aux 20 services de démo
+        // ainsi qu'aux services déjà créés auparavant qui n'ont pas encore de photo
+        Set<String> seededTitles = items.stream()
+                .map(it -> it.title().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        Instant existingCutoff = Instant.parse("2026-12-21T09:00:00Z");
+
+        for (ServiceListing existing : serviceRepository.findAll()) {
+            if (photoRepository.countByServiceListingId(existing.getId()) > 0) {
+                continue;
+            }
+            boolean isSeeded = seededTitles.contains(existing.getTitle().toLowerCase(Locale.ROOT));
+            boolean isPreviouslyCreated = existing.getCreatedAt() != null && existing.getCreatedAt().isBefore(existingCutoff);
+            if (!isSeeded && !isPreviouslyCreated) {
+                continue;
+            }
+            attachSeedPhoto(existing);
+        }
+    }
+
+    private void attachSeedPhoto(ServiceListing listing) {
+        String fileName = resolveSeedPhotoFile(listing.getCategory());
+        ClassPathResource resource = new ClassPathResource("seed-photos/" + fileName);
+        if (!resource.exists()) {
+            return;
+        }
+        try {
+            byte[] bytes = resource.getContentAsByteArray();
+            photoRepository.save(new ServicePhoto("image/jpeg", fileName, bytes, listing));
+        } catch (IOException ignored) {
+            // ignore missing resource
+        }
+    }
+
+    private String resolveSeedPhotoFile(String category) {
+        String norm = Normalizer.normalize(category == null ? "" : category, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT);
+        if (norm.contains("bricol")) return "bricolage.jpg";
+        if (norm.contains("inform")) return "informatique.jpg";
+        if (norm.contains("cours") || norm.contains("soutien")) return "cours.jpg";
+        if (norm.contains("jardin")) return "jardinage.jpg";
+        if (norm.contains("transport") || norm.contains("demenag")) return "transport.jpg";
+        if (norm.contains("menage") || norm.contains("nettoy")) return "menage.jpg";
+        return "autre.jpg";
     }
 
     private AppUser ensureUser(String username, String displayName, String email, String phone, Role role) {
