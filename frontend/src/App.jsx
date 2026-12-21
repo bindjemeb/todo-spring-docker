@@ -683,7 +683,7 @@ export default function App() {
         headers: authHeaders(),
       });
       if (!res.ok) {
-        setError(await extractErrorMessage(res, 'Impossible de supprimer cette photo.'));
+        setError(await extractErrorMessage(res, 'Impossible de supprimer cette photo!!.'));
         return;
       }
       const updated = await res.json();
