@@ -1,6 +1,6 @@
 {
   "uid": "services-hub-logs",
-  "title": "Services Hub — Logs & Requêtes",
+  "title": "MonServingHub — Logs & Requêtes",
   "tags": ["services-hub", "loki", "logs"],
   "timezone": "browser",
   "schemaVersion": 39,

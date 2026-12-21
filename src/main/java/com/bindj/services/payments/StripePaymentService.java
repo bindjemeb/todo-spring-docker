@@ -320,7 +320,7 @@ public class StripePaymentService {
             customer.put("name", user.getDisplayName());
 
             Map<String, Object> customizations = new LinkedHashMap<>();
-            customizations.put("title", "Services Hub");
+            customizations.put("title", "MonServingHub");
             customizations.put("description", description);
 
             Map<String, Object> meta = new LinkedHashMap<>();

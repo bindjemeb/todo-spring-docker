@@ -71,7 +71,7 @@ public class PaymentController {
             String payeeUser = isBooking ? tx.getServiceListing().getPublisher().getUsername() : "platform";
             String payeeName = isBooking
                     ? tx.getServiceListing().getPublisher().getDisplayName()
-                    : "Services Hub (Plateforme)";
+                    : "MonServingHub (Plateforme)";
             long payeeCents = isBooking
                     ? Math.max(0L, tx.getAmountCents() - tx.getPlatformFeeCents())
                     : tx.getPlatformFeeCents();

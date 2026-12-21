@@ -1,6 +1,6 @@
 {
   "uid": "services-hub-metrics",
-  "title": "Services Hub — Métriques JVM & API (Prometheus)",
+  "title": "MonServingHub — Métriques JVM & API (Prometheus)",
   "tags": ["services-hub", "prometheus", "jvm", "spring-boot"],
   "timezone": "browser",
   "schemaVersion": 39,
