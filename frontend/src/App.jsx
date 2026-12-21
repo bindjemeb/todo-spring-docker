@@ -21,6 +21,27 @@ const ROLE_LABELS = {
   CLIENT: 'Client',
 };
 
+function getCategoryPhoto(category) {
+  const norm = (category || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (norm.includes('bricol')) return '/categories/bricolage.jpg';
+  if (norm.includes('inform')) return '/categories/informatique.jpg';
+  if (norm.includes('cours') || norm.includes('soutien')) return '/categories/cours.jpg';
+  if (norm.includes('jardin')) return '/categories/jardinage.jpg';
+  if (norm.includes('transport') || norm.includes('demenag')) return '/categories/transport.jpg';
+  if (norm.includes('menage') || norm.includes('nettoy')) return '/categories/menage.jpg';
+  return '/categories/autre.jpg';
+}
+
+function getServicePhotos(service) {
+  if (service.photoUrls && service.photoUrls.length > 0) {
+    return service.photoUrls;
+  }
+  return [getCategoryPhoto(service.category)];
+}
+
 function loadStoredSession() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -1059,23 +1080,24 @@ export default function App() {
               {filteredHomeServices.map((service) => {
                 const isPub = session?.username && service.publisherUsername === session.username;
                 const busy = actionId === service.id;
+                const photos = getServicePhotos(service);
+                const extraCount = photos.length - 1;
                 return (
                   <article key={service.id} className="home-listing-card">
-                    {service.photoUrls && service.photoUrls.length > 0 && (
-                      <div className="home-listing-photo">
-                        <img
-                          src={service.photoUrls[0]}
-                          alt={service.title}
-                          onClick={() =>
-                            setLightbox({
-                              urls: service.photoUrls,
-                              index: 0,
-                              title: service.title,
-                            })
-                          }
-                        />
-                      </div>
-                    )}
+                    <div
+                      className="home-listing-thumb"
+                      onClick={() =>
+                        setLightbox({
+                          urls: photos,
+                          index: 0,
+                          title: service.title,
+                        })
+                      }
+                      title="Cliquer pour agrandir la photo"
+                    >
+                      <img src={photos[0]} alt={service.title} loading="lazy" />
+                      {extraCount > 0 && <span className="photo-count-badge">+{extraCount}</span>}
+                    </div>
                     <div className="home-listing-body">
                       <div className="home-listing-top">
                         <span className={`status-badge status-${service.status.toLowerCase()}`}>
@@ -1095,40 +1117,44 @@ export default function App() {
                       {service.description && (
                         <p className="home-listing-desc">{service.description}</p>
                       )}
-                      <div className="home-listing-pub">
-                        Par <strong>{service.publisherDisplayName}</strong>
-                        {isPub && <span className="me-pill">Vous</span>}
-                      </div>
-                      <div className="home-listing-actions">
-                        {!isPub && (!session?.token || canBook) && (
-                          <button
-                            type="button"
-                            className="contact-btn"
-                            disabled={busy}
-                            onClick={() => openMessagingForService(service)}
-                          >
-                            💬 Contacter
-                          </button>
-                        )}
-                        {service.status === 'OPEN' && !isPub && (!session?.token || canBook) && (
-                          <button
-                            type="button"
-                            className="book-btn"
-                            disabled={busy}
-                            onClick={() => handleServiceAction(service.id, 'book')}
-                          >
-                            {session?.token ? (busy ? '...' : 'Réserver') : 'Se connecter'}
-                          </button>
-                        )}
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            className="delete-btn"
-                            disabled={busy}
-                            onClick={() => handleServiceAction(service.id, '', 'DELETE')}
-                          >
-                            Supprimer (Admin)
-                          </button>
+                      <div className="home-listing-footer">
+                        <span className="home-listing-pub">
+                          Par <strong>{service.publisherDisplayName}</strong>
+                          {isPub && <span className="me-pill">Vous</span>}
+                        </span>
+                        {session?.token && (
+                          <div className="home-listing-actions">
+                            {!isPub && canBook && (
+                              <button
+                                type="button"
+                                className="contact-btn"
+                                disabled={busy}
+                                onClick={() => openMessagingForService(service)}
+                              >
+                                💬 Contacter
+                              </button>
+                            )}
+                            {service.status === 'OPEN' && !isPub && canBook && (
+                              <button
+                                type="button"
+                                className="book-btn"
+                                disabled={busy}
+                                onClick={() => handleServiceAction(service.id, 'book')}
+                              >
+                                {busy ? '...' : 'Réserver'}
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                className="delete-btn"
+                                disabled={busy}
+                                onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                              >
+                                Supprimer
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -2055,8 +2081,25 @@ export default function App() {
                         </div>
                       </div>
 
-                      <h3 className="service-title">{service.title}</h3>
-                      {service.description && <p className="service-desc">{service.description}</p>}
+                      <div className="service-main-row">
+                        <img
+                          className="service-cover-thumb"
+                          src={getServicePhotos(service)[0]}
+                          alt={service.title}
+                          loading="lazy"
+                          onClick={() =>
+                            setLightbox({
+                              urls: getServicePhotos(service),
+                              index: 0,
+                              title: service.title,
+                            })
+                          }
+                        />
+                        <div className="service-main-text">
+                          <h3 className="service-title">{service.title}</h3>
+                          {service.description && <p className="service-desc">{service.description}</p>}
+                        </div>
+                      </div>
 
                       {service.photoUrls && service.photoUrls.length > 0 && (
                         <div className="service-gallery">
@@ -2129,18 +2172,14 @@ export default function App() {
                           </button>
                         )}
 
-                        {service.status === 'OPEN' && !isPublisher && (!session?.token || canBook) && (
+                        {service.status === 'OPEN' && !isPublisher && session?.token && canBook && (
                           <button
                             type="button"
                             className="book-btn"
                             disabled={busy}
                             onClick={() => handleServiceAction(service.id, 'book')}
                           >
-                            {session?.token
-                              ? busy
-                                ? 'Réservation...'
-                                : 'Réserver ce service (Client)'
-                              : 'Se connecter pour réserver'}
+                            {busy ? 'Réservation...' : 'Réserver ce service'}
                           </button>
                         )}
 
