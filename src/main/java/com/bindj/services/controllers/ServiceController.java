@@ -8,6 +8,7 @@ import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.TransactionMessageRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -55,15 +56,18 @@ public class ServiceController {
     private final ServiceListingRepository repository;
     private final ServicePhotoRepository photoRepository;
     private final CategoryRepository categoryRepository;
+    private final TransactionMessageRepository messageRepository;
 
     public ServiceController(
             ServiceListingRepository repository,
             ServicePhotoRepository photoRepository,
-            CategoryRepository categoryRepository
+            CategoryRepository categoryRepository,
+            TransactionMessageRepository messageRepository
     ) {
         this.repository = repository;
         this.photoRepository = photoRepository;
         this.categoryRepository = categoryRepository;
+        this.messageRepository = messageRepository;
     }
 
     public record CreateServiceRequest(
@@ -122,6 +126,14 @@ public class ServiceController {
                 .toList();
     }
 
+    @GetMapping("/{id:\\d+}")
+    @Operation(summary = "Consulter le détail d'une annonce (public, sans connexion requise)")
+    public ServiceDto findById(@PathVariable Long id) {
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+        return toDto(listing);
+    }
+
     @GetMapping("/my-announcements")
     @Operation(summary = "Lister les annonces que j'ai déposées (PUBLISHER / ADMIN)")
     @SecurityRequirement(name = "bearerAuth")
@@ -134,7 +146,7 @@ public class ServiceController {
     }
 
     @GetMapping("/my-bookings")
-    @Operation(summary = "Lister les services que j'ai réservés (CLIENT / ADMIN)")
+    @Operation(summary = "Lister les services que j'ai réservés (tout utilisateur connecté)")
     @SecurityRequirement(name = "bearerAuth")
     public List<ServiceDto> myBookings(Authentication authentication) {
         AppUser currentUser = (AppUser) authentication.getPrincipal();
@@ -291,7 +303,7 @@ public class ServiceController {
     }
 
     @PostMapping("/{id}/book")
-    @Operation(summary = "Réserver un service en tant que client (CLIENT / ADMIN)")
+    @Operation(summary = "Réserver un service (tout utilisateur connecté sauf son propre déposeur)")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Service réservé"),
@@ -365,21 +377,20 @@ public class ServiceController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Supprimer une annonce et ses photos (son Déposeur ou ADMIN)")
+    @Operation(summary = "Supprimer une annonce et ses photos (ADMIN uniquement)")
     @SecurityRequirement(name = "bearerAuth")
     @Transactional
     public void delete(@PathVariable Long id, Authentication authentication) {
         AppUser currentUser = (AppUser) authentication.getPrincipal();
 
-        ServiceListing listing;
-        if (currentUser.getRole() == Role.ADMIN) {
-            listing = repository.findById(id)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
-        } else {
-            listing = repository.findByIdAndPublisher(id, currentUser)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable ou non autorisée."));
+        if (currentUser.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Seul un administrateur peut supprimer une annonce.");
         }
 
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+
+        messageRepository.deleteByServiceListingId(listing.getId());
         photoRepository.deleteByServiceListingId(listing.getId());
         repository.delete(listing);
     }

@@ -3,21 +3,27 @@ package com.bindj.services.controllers;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.enums.Role;
 import com.bindj.services.repositories.AppUserRepository;
+import com.bindj.services.security.JwtAuthFilter;
 import com.bindj.services.security.JwtService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.util.regex.Pattern;
 
 @RestController
@@ -70,10 +76,18 @@ public class AuthController {
             Role role
     ) {}
 
+    public record UpdateProfileRequest(
+            String displayName,
+            String email,
+            String phone,
+            String currentPassword,
+            String newPassword
+    ) {}
+
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Créer un compte Client ou Déposeur d'annonce (email et téléphone uniques)")
-    public AuthResponse register(@RequestBody RegisterRequest req) {
+    public AuthResponse register(@RequestBody RegisterRequest req, HttpServletResponse response) {
         String username = req.username() == null ? "" : req.username().trim().toLowerCase();
         String email = req.email() == null ? "" : req.email().trim().toLowerCase();
         String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
@@ -112,12 +126,13 @@ public class AuthController {
         userRepository.save(user);
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
+        addJwtCookie(response, token);
         return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
     }
 
     @PostMapping("/login")
     @Operation(summary = "Se connecter par nom d'utilisateur ou email et obtenir un token JWT")
-    public AuthResponse login(@RequestBody LoginRequest req) {
+    public AuthResponse login(@RequestBody LoginRequest req, HttpServletResponse response) {
         String identifier = req.username() == null ? "" : req.username().trim().toLowerCase();
         String password = req.password() == null ? "" : req.password();
 
@@ -130,7 +145,31 @@ public class AuthController {
         }
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
+        addJwtCookie(response, token);
         return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Se déconnecter et effacer le cookie JWT")
+    public void logout(HttpServletResponse response) {
+        ResponseCookie expired = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, "")
+                .httpOnly(true)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(0)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
+    }
+
+    private void addJwtCookie(HttpServletResponse response, String token) {
+        ResponseCookie cookie = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, token)
+                .httpOnly(true)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(Duration.ofHours(24))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
     @GetMapping("/me")
@@ -138,6 +177,51 @@ public class AuthController {
     @SecurityRequirement(name = "bearerAuth")
     public UserProfile me(Authentication authentication) {
         AppUser user = (AppUser) authentication.getPrincipal();
+        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+
+    @PutMapping("/me")
+    @Operation(summary = "Mettre à jour mes informations personnelles (nom affiché, email, téléphone, mot de passe)")
+    @SecurityRequirement(name = "bearerAuth")
+    public UserProfile updateMe(@RequestBody UpdateProfileRequest req, Authentication authentication) {
+        AppUser principal = (AppUser) authentication.getPrincipal();
+        AppUser user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+
+        String displayName = (req.displayName() == null || req.displayName().isBlank())
+                ? user.getUsername()
+                : req.displayName().trim();
+        String email = req.email() == null ? "" : req.email().trim().toLowerCase();
+        String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir une adresse email valide.");
+        }
+        if (!PHONE_PATTERN.matcher(phone).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir un numéro de téléphone valide (8 à 15 chiffres).");
+        }
+        if (userRepository.existsByEmailIgnoreCaseAndIdNot(email, user.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cette adresse email est déjà utilisée par un autre compte.");
+        }
+        if (userRepository.existsByPhoneAndIdNot(phone, user.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce numéro de téléphone est déjà utilisé par un autre compte.");
+        }
+
+        if (req.newPassword() != null && !req.newPassword().isBlank()) {
+            if (req.currentPassword() == null || !passwordEncoder.matches(req.currentPassword(), user.getPasswordHash())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le mot de passe actuel est incorrect.");
+            }
+            if (req.newPassword().length() < 4) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nouveau mot de passe doit contenir au moins 4 caractères.");
+            }
+            user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
+        }
+
+        user.setDisplayName(displayName);
+        user.setEmail(email);
+        user.setPhone(phone);
+        userRepository.save(user);
+
         return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
     }
 }

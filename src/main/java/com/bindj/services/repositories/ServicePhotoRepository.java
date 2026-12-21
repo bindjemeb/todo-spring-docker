@@ -13,6 +13,8 @@ public interface ServicePhotoRepository extends JpaRepository<ServicePhoto, Long
     @Query("select p.id from ServicePhoto p where p.serviceListing.id = :serviceId order by p.id asc")
     List<Long> findPhotoIdsByServiceId(@Param("serviceId") Long serviceId);
 
+    List<ServicePhoto> findByServiceListingIdOrderByIdAsc(Long serviceId);
+
     long countByServiceListingId(Long serviceId);
 
     Optional<ServicePhoto> findByIdAndServiceListingId(Long id, Long serviceId);
