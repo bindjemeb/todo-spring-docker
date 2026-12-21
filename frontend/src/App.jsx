@@ -21,27 +21,6 @@ const ROLE_LABELS = {
   CLIENT: 'Client',
 };
 
-function getCategoryPhoto(category) {
-  const norm = (category || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  if (norm.includes('bricol')) return '/categories/bricolage.jpg';
-  if (norm.includes('inform')) return '/categories/informatique.jpg';
-  if (norm.includes('cours') || norm.includes('soutien')) return '/categories/cours.jpg';
-  if (norm.includes('jardin')) return '/categories/jardinage.jpg';
-  if (norm.includes('transport') || norm.includes('demenag')) return '/categories/transport.jpg';
-  if (norm.includes('menage') || norm.includes('nettoy')) return '/categories/menage.jpg';
-  return '/categories/autre.jpg';
-}
-
-function getServicePhotos(service) {
-  if (service.photoUrls && service.photoUrls.length > 0) {
-    return service.photoUrls;
-  }
-  return [getCategoryPhoto(service.category)];
-}
-
 function loadStoredSession() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -1080,24 +1059,26 @@ export default function App() {
               {filteredHomeServices.map((service) => {
                 const isPub = session?.username && service.publisherUsername === session.username;
                 const busy = actionId === service.id;
-                const photos = getServicePhotos(service);
+                const photos = service.photoUrls || [];
                 const extraCount = photos.length - 1;
                 return (
                   <article key={service.id} className="home-listing-card">
-                    <div
-                      className="home-listing-thumb"
-                      onClick={() =>
-                        setLightbox({
-                          urls: photos,
-                          index: 0,
-                          title: service.title,
-                        })
-                      }
-                      title="Cliquer pour agrandir la photo"
-                    >
-                      <img src={photos[0]} alt={service.title} loading="lazy" />
-                      {extraCount > 0 && <span className="photo-count-badge">+{extraCount}</span>}
-                    </div>
+                    {photos.length > 0 && (
+                      <div
+                        className="home-listing-thumb"
+                        onClick={() =>
+                          setLightbox({
+                            urls: photos,
+                            index: 0,
+                            title: service.title,
+                          })
+                        }
+                        title="Cliquer pour agrandir la photo"
+                      >
+                        <img src={photos[0]} alt={service.title} loading="lazy" />
+                        {extraCount > 0 && <span className="photo-count-badge">+{extraCount}</span>}
+                      </div>
+                    )}
                     <div className="home-listing-body">
                       <div className="home-listing-top">
                         <span className={`status-badge status-${service.status.toLowerCase()}`}>
@@ -1206,6 +1187,32 @@ export default function App() {
                 <span>
                   {lightbox.title} ({lightbox.index + 1}/{lightbox.urls.length})
                 </span>
+                {lightbox.urls.length > 1 && (
+                  <div className="lightbox-nav">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox((prev) => ({
+                          ...prev,
+                          index: (prev.index - 1 + prev.urls.length) % prev.urls.length,
+                        }))
+                      }
+                    >
+                      ‹ Précédente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox((prev) => ({
+                          ...prev,
+                          index: (prev.index + 1) % prev.urls.length,
+                        }))
+                      }
+                    >
+                      Suivante ›
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -2081,25 +2088,8 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="service-main-row">
-                        <img
-                          className="service-cover-thumb"
-                          src={getServicePhotos(service)[0]}
-                          alt={service.title}
-                          loading="lazy"
-                          onClick={() =>
-                            setLightbox({
-                              urls: getServicePhotos(service),
-                              index: 0,
-                              title: service.title,
-                            })
-                          }
-                        />
-                        <div className="service-main-text">
-                          <h3 className="service-title">{service.title}</h3>
-                          {service.description && <p className="service-desc">{service.description}</p>}
-                        </div>
-                      </div>
+                      <h3 className="service-title">{service.title}</h3>
+                      {service.description && <p className="service-desc">{service.description}</p>}
 
                       {service.photoUrls && service.photoUrls.length > 0 && (
                         <div className="service-gallery">
