@@ -6,6 +6,7 @@ import com.bindj.services.entities.Category;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
 import com.bindj.services.entities.ServiceReview;
+import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
@@ -214,6 +215,8 @@ public class ServiceDataSeeder implements CommandLineRunner {
             listing.setDescription(item.description());
             listing.setPublisher(publishers.get(item.publisherIndex()));
             listing.setStatus(item.status());
+            listing.setModerationStatus(ModerationStatus.APPROVED);
+            listing.setModeratedAt(baseTime.plus(i, ChronoUnit.HOURS));
             if (item.status() == ServiceStatus.RESERVED || item.status() == ServiceStatus.COMPLETED) {
                 listing.setClient(demoClient);
             }

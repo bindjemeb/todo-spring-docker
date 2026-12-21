@@ -3,6 +3,7 @@ package com.bindj.services.controllers;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
+import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.payments.StripePaymentService;
@@ -39,6 +40,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -88,6 +90,8 @@ public class ServiceController {
             String location
     ) {}
 
+    public record RejectModerationRequest(String reason) {}
+
     public record ServiceDto(
             Long id,
             String title,
@@ -96,6 +100,10 @@ public class ServiceController {
             BigDecimal price,
             String location,
             ServiceStatus status,
+            ModerationStatus moderationStatus,
+            Instant moderationDeadline,
+            Instant moderatedAt,
+            String moderationNote,
             Instant createdAt,
             String publisherUsername,
             String publisherDisplayName,
@@ -129,6 +137,10 @@ public class ServiceController {
                 s.getPrice(),
                 s.getLocation(),
                 s.getStatus(),
+                s.getModerationStatus(),
+                s.getModerationDeadline(),
+                s.getModeratedAt(),
+                s.getModerationNote(),
                 s.getCreatedAt(),
                 s.getPublisher().getUsername(),
                 s.getPublisher().getDisplayName(),
@@ -145,10 +157,16 @@ public class ServiceController {
     }
 
     @GetMapping
-    @Operation(summary = "Lister toutes les annonces de services (les annonces « À la une » en premier)")
-    public List<ServiceDto> findAll() {
+    @Operation(summary = "Lister les annonces validées (plus les annonces en attente du déposeur connecté ou toutes pour ADMIN)")
+    public List<ServiceDto> findAll(Authentication authentication) {
+        AppUser currentUser = (authentication != null && authentication.getPrincipal() instanceof AppUser u) ? u : null;
+        boolean isAdmin = currentUser != null && currentUser.getRole() == Role.ADMIN;
+
         return repository.findAllByOrderByCreatedAtDesc()
                 .stream()
+                .filter(s -> s.isApproved()
+                        || isAdmin
+                        || (currentUser != null && s.getPublisher().getId().equals(currentUser.getId())))
                 .sorted(Comparator.comparing(ServiceListing::isFeatured).reversed()
                         .thenComparing(ServiceListing::getCreatedAt, Comparator.reverseOrder()))
                 .map(this::toDto)
@@ -156,10 +174,18 @@ public class ServiceController {
     }
 
     @GetMapping("/{id:\\d+}")
-    @Operation(summary = "Consulter le détail d'une annonce (public, sans connexion requise)")
-    public ServiceDto findById(@PathVariable Long id) {
+    @Operation(summary = "Consulter le détail d'une annonce (public si validée, ou réservé au déposeur/ADMIN si en attente)")
+    public ServiceDto findById(@PathVariable Long id, Authentication authentication) {
         ServiceListing listing = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+        if (!listing.isApproved()) {
+            AppUser currentUser = (authentication != null && authentication.getPrincipal() instanceof AppUser u) ? u : null;
+            boolean allowed = currentUser != null
+                    && (currentUser.getRole() == Role.ADMIN || listing.getPublisher().getId().equals(currentUser.getId()));
+            if (!allowed) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cette annonce est en attente de validation par un administrateur.");
+            }
+        }
         return toDto(listing);
     }
 
@@ -231,6 +257,7 @@ public class ServiceController {
                     ));
         }
 
+        Instant now = Instant.now();
         ServiceListing listing = new ServiceListing();
         listing.setTitle(title);
         listing.setDescription(req.description() != null ? req.description().trim() : "");
@@ -238,8 +265,16 @@ public class ServiceController {
         listing.setPrice(req.price());
         listing.setLocation(req.location() != null ? req.location().trim() : "");
         listing.setStatus(ServiceStatus.OPEN);
-        listing.setCreatedAt(Instant.now());
+        listing.setCreatedAt(now);
         listing.setPublisher(publisher);
+
+        if (publisher.getRole() == Role.ADMIN) {
+            listing.setModerationStatus(ModerationStatus.APPROVED);
+            listing.setModeratedAt(now);
+        } else {
+            listing.setModerationStatus(ModerationStatus.PENDING_APPROVAL);
+            listing.setModerationDeadline(now.plus(24, ChronoUnit.HOURS));
+        }
 
         return toDto(repository.save(listing));
     }
@@ -367,6 +402,9 @@ public class ServiceController {
         ServiceListing listing = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Service introuvable."));
 
+        if (!listing.isApproved()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cette annonce est en attente de validation par un administrateur.");
+        }
         if (listing.getPublisher().getId().equals(client.getId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vous ne pouvez pas réserver votre propre annonce.");
         }
@@ -423,6 +461,76 @@ public class ServiceController {
         }
 
         listing.setStatus(ServiceStatus.COMPLETED);
+        return toDto(repository.save(listing));
+    }
+
+    @PostMapping("/{id}/approve")
+    @Operation(summary = "Valider une annonce en attente (sous 24 h) pour la publier dans le catalogue (ADMIN uniquement)")
+    @SecurityRequirement(name = "bearerAuth")
+    public ServiceDto approve(@PathVariable Long id, Authentication authentication) {
+        AppUser admin = (AppUser) authentication.getPrincipal();
+        if (admin.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Seul un administrateur peut valider une annonce.");
+        }
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+
+        listing.setModerationStatus(ModerationStatus.APPROVED);
+        listing.setModeratedAt(Instant.now());
+        listing.setModerationNote(null);
+        return toDto(repository.save(listing));
+    }
+
+    @PostMapping("/{id}/reject")
+    @Operation(summary = "Refuser une annonce en attente avec motif optionnel (ADMIN uniquement)")
+    @SecurityRequirement(name = "bearerAuth")
+    public ServiceDto reject(
+            @PathVariable Long id,
+            @RequestBody(required = false) RejectModerationRequest req,
+            Authentication authentication
+    ) {
+        AppUser admin = (AppUser) authentication.getPrincipal();
+        if (admin.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Seul un administrateur peut refuser une annonce.");
+        }
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+
+        String reason = (req != null && req.reason() != null && !req.reason().isBlank())
+                ? req.reason().trim()
+                : "Annonce non conforme aux règles de publication.";
+        if (reason.length() > 250) {
+            reason = reason.substring(0, 250);
+        }
+
+        listing.setModerationStatus(ModerationStatus.REJECTED);
+        listing.setModeratedAt(Instant.now());
+        listing.setModerationNote(reason);
+        return toDto(repository.save(listing));
+    }
+
+    @PostMapping("/{id}/resubmit")
+    @Operation(summary = "Re-soumettre une annonce refusée à la validation Admin sous 24 h (Déposeur ou ADMIN)")
+    @SecurityRequirement(name = "bearerAuth")
+    public ServiceDto resubmit(@PathVariable Long id, Authentication authentication) {
+        AppUser currentUser = (AppUser) authentication.getPrincipal();
+        ServiceListing listing = repository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
+
+        boolean isAdmin = currentUser.getRole() == Role.ADMIN;
+        boolean isPublisher = listing.getPublisher().getId().equals(currentUser.getId());
+        if (!isAdmin && !isPublisher) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous ne pouvez re-soumettre que vos propres annonces.");
+        }
+        if (listing.getModerationStatus() != ModerationStatus.REJECTED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Seule une annonce refusée peut être re-soumise.");
+        }
+
+        Instant now = Instant.now();
+        listing.setModerationStatus(ModerationStatus.PENDING_APPROVAL);
+        listing.setModerationDeadline(now.plus(24, ChronoUnit.HOURS));
+        listing.setModeratedAt(null);
+        listing.setModerationNote(null);
         return toDto(repository.save(listing));
     }
 

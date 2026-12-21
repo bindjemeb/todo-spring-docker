@@ -18,6 +18,31 @@ const STATUS_LABELS = {
   COMPLETED: 'Terminé',
 };
 
+const MODERATION_LABELS = {
+  PENDING_APPROVAL: '⏳ En attente de validation (24 h)',
+  APPROVED: 'Validée',
+  REJECTED: '❌ Refusée',
+};
+
+function isApprovedListing(service) {
+  return !service?.moderationStatus || service.moderationStatus === 'APPROVED';
+}
+
+function getModerationCountdown(deadlineIso) {
+  if (!deadlineIso) return { text: 'Sous 24 h', overdue: false };
+  const diffMs = new Date(deadlineIso).getTime() - Date.now();
+  if (diffMs <= 0) {
+    return { text: '⚠️ Délai 24 h dépassé', overdue: true };
+  }
+  const totalMinutes = Math.ceil(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return {
+    text: `⏱️ ${hours}h ${String(minutes).padStart(2, '0')}m restantes`,
+    overdue: hours < 3,
+  };
+}
+
 const ROLE_LABELS = {
   ADMIN: 'Administrateur',
   PUBLISHER: "Déposeur d'annonce",
@@ -181,7 +206,7 @@ export default function App() {
 
   // Admin users state
   const [adminUsers, setAdminUsers] = useState([]);
-  const [adminSubTab, setAdminSubTab] = useState('payments'); // 'payments' | 'users' | 'categories'
+  const [adminSubTab, setAdminSubTab] = useState('moderation'); // 'moderation' | 'payments' | 'users' | 'categories'
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminBusyId, setAdminBusyId] = useState(null);
 
@@ -1598,6 +1623,11 @@ export default function App() {
       }
 
       setServices((prev) => [created, ...prev]);
+      if (created.moderationStatus === 'PENDING_APPROVAL') {
+        setPaymentBanner(
+          'Annonce enregistrée ! Elle sera validée par un administrateur sous 24 h avant d’être visible dans le catalogue public.'
+        );
+      }
       setTitle('');
       setPrice('');
       setLocation('');
@@ -1710,6 +1740,84 @@ export default function App() {
       }
     } catch {
       setError("Erreur réseau lors de l'action sur le service.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleApproveService(id) {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setActionId(id);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${id}/approve`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de valider l'annonce."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      if (detailService?.id === id) setDetailService(updated);
+      setPaymentBanner(`Annonce #${id} validée et publiée dans le catalogue public.`);
+    } catch {
+      setError("Erreur réseau lors de la validation de l'annonce.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleRejectService(service) {
+    if (!session?.token || !isAdmin) return;
+    const reason = window.prompt(
+      `Motif du refus pour « ${service.title} » (optionnel) :`,
+      'Merci de compléter la description ou les photos pour respecter nos règles de publication.'
+    );
+    if (reason === null) return;
+    try {
+      setActionId(service.id);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${service.id}/reject`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de refuser l'annonce."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === service.id ? updated : s)));
+      if (detailService?.id === service.id) setDetailService(updated);
+      setPaymentBanner(`Annonce #${service.id} refusée.`);
+    } catch {
+      setError("Erreur réseau lors du refus de l'annonce.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleResubmitService(id) {
+    if (!session?.token) return;
+    try {
+      setActionId(id);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${id}/resubmit`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de re-soumettre l'annonce."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      if (detailService?.id === id) setDetailService(updated);
+      setPaymentBanner(`Annonce #${id} re-soumise à validation administrateur (sous 24 h).`);
+    } catch {
+      setError("Erreur réseau lors de la re-soumission de l'annonce.");
     } finally {
       setActionId(null);
     }
@@ -1958,7 +2066,8 @@ export default function App() {
   // 1. Page de présentation & Catalogue public (Accueil)
   if (route === 'home') {
     const homeQuery = search.trim().toLowerCase();
-    const filteredHomeServices = services.filter((s) => {
+    const approvedHomeServices = services.filter((s) => isApprovedListing(s));
+    const filteredHomeServices = approvedHomeServices.filter((s) => {
       if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
       if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
       if (homeQuery) {
@@ -2098,7 +2207,7 @@ export default function App() {
 
         <section className="home-listings">
           <div className="home-listings-head">
-            <h2>Catalogue des annonces ({filteredHomeServices.length} / {services.length})</h2>
+            <h2>Catalogue des annonces ({filteredHomeServices.length} / {approvedHomeServices.length})</h2>
             {session?.token && (
               <a
                 href="/services"
@@ -2196,6 +2305,20 @@ export default function App() {
                       <div className="home-listing-top">
                         <div className="badge-cluster">
                           {service.featured && <span className="featured-badge">⭐ À la une</span>}
+                          {service.moderationStatus === 'PENDING_APPROVAL' && (
+                            <span className="mod-badge mod-pending">
+                              ⏳ Validation Admin (
+                              {getModerationCountdown(service.moderationDeadline).text})
+                            </span>
+                          )}
+                          {service.moderationStatus === 'REJECTED' && (
+                            <span
+                              className="mod-badge mod-rejected"
+                              title={service.moderationNote || ''}
+                            >
+                              ❌ Refusée
+                            </span>
+                          )}
                           <span className={`status-badge status-${service.status.toLowerCase()}`}>
                             {STATUS_LABELS[service.status] || service.status}
                           </span>
@@ -2529,6 +2652,72 @@ export default function App() {
 
               <h1 className="detail-title">{detailService.title}</h1>
 
+              {detailService.moderationStatus === 'PENDING_APPROVAL' && (
+                <div className="moderation-banner pending">
+                  <div>
+                    <strong>⏳ Annonce en attente de validation par un administrateur (sous 24 h)</strong>
+                    <span>
+                      Elle apparaîtra dans le catalogue public dès validation.{' '}
+                      {getModerationCountdown(detailService.moderationDeadline).text}
+                    </span>
+                  </div>
+                  {isAdmin && (
+                    <div className="moderation-actions">
+                      <button
+                        type="button"
+                        className="approve-btn"
+                        disabled={busy}
+                        onClick={() => handleApproveService(detailService.id)}
+                      >
+                        ✅ Valider &amp; Publier
+                      </button>
+                      <button
+                        type="button"
+                        className="reject-btn"
+                        disabled={busy}
+                        onClick={() => handleRejectService(detailService)}
+                      >
+                        ❌ Refuser
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailService.moderationStatus === 'REJECTED' && (
+                <div className="moderation-banner rejected">
+                  <div>
+                    <strong>❌ Annonce refusée par l&apos;administrateur</strong>
+                    <span>
+                      {detailService.moderationNote ||
+                        "Cette annonce n'a pas été publiée dans le catalogue public."}
+                    </span>
+                  </div>
+                  <div className="moderation-actions">
+                    {(isPub || isAdmin) && (
+                      <button
+                        type="button"
+                        className="resubmit-btn"
+                        disabled={busy}
+                        onClick={() => handleResubmitService(detailService.id)}
+                      >
+                        ↻ Re-soumettre (24 h)
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="approve-btn"
+                        disabled={busy}
+                        onClick={() => handleApproveService(detailService.id)}
+                      >
+                        ✅ Valider quand même
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {detailService.description ? (
                 <p className="detail-description">{detailService.description}</p>
               ) : (
@@ -2585,7 +2774,7 @@ export default function App() {
                       💬 Contacter le producteur
                     </button>
                   )}
-                  {detailService.status === 'OPEN' && !isPub && canBook && (
+                  {isApprovedListing(detailService) && detailService.status === 'OPEN' && !isPub && canBook && (
                     <>
                       {detailService.price !== null &&
                         detailService.price !== undefined &&
@@ -2624,7 +2813,7 @@ export default function App() {
                       </button>
                     </>
                   )}
-                  {detailService.status === 'OPEN' && (isPub || isAdmin) && (
+                  {isApprovedListing(detailService) && detailService.status === 'OPEN' && (isPub || isAdmin) && (
                     <button
                       type="button"
                       className="boost-btn"
@@ -3189,6 +3378,10 @@ export default function App() {
     (s) => s.status === 'OPEN' || s.status === 'RESERVED'
   ).length;
   const myBookings = services.filter((s) => myUsername && s.clientUsername === myUsername);
+  const pendingApprovalAds = services
+    .filter((s) => s.moderationStatus === 'PENDING_APPROVAL')
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  const rejectedAds = services.filter((s) => s.moderationStatus === 'REJECTED');
 
   const tabBaseList =
     activeTab === 'bookings'
@@ -3413,6 +3606,12 @@ export default function App() {
         {showForm && canPublish && (
           <form className="publish-form" onSubmit={handlePublish}>
             <h2>Déposer une nouvelle annonce de service</h2>
+            {!isAdmin && (
+              <div className="moderation-info-note">
+                ℹ️ Toute nouvelle annonce est soumise à validation par un administrateur{' '}
+                <strong>sous 24 h</strong> avant d&apos;apparaître dans le catalogue public.
+              </div>
+            )}
             <div className="publish-grid">
               <label className="field">
                 <span>Titre du service *</span>
@@ -3625,6 +3824,14 @@ export default function App() {
               onClick={() => setActiveTab('admin')}
             >
               🛡️ Administration
+              {pendingApprovalAds.length > 0 && (
+                <span
+                  className="unread-pill"
+                  title={`${pendingApprovalAds.length} annonce(s) en attente de validation sous 24 h`}
+                >
+                  {pendingApprovalAds.length}
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -3876,6 +4083,20 @@ export default function App() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={adminSubTab === 'moderation'}
+                className={`admin-subtab ${adminSubTab === 'moderation' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('moderation')}
+              >
+                ✅ Validation annonces (24 h)
+                <span
+                  className={`subtab-count ${pendingApprovalAds.length > 0 ? 'urgent' : ''}`}
+                >
+                  {pendingApprovalAds.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={adminSubTab === 'payments'}
                 className={`admin-subtab ${adminSubTab === 'payments' ? 'active' : ''}`}
                 onClick={() => setAdminSubTab('payments')}
@@ -3904,6 +4125,176 @@ export default function App() {
                 <span className="subtab-count">{categories.length}</span>
               </button>
             </div>
+
+            {adminSubTab === 'moderation' && (
+              <div className="admin-section">
+                <div className="payments-head">
+                  <h2>✅ Annonces en attente de validation sous 24 h ({pendingApprovalAds.length})</h2>
+                  <button
+                    type="button"
+                    className="secondary-link"
+                    onClick={loadServices}
+                    disabled={loading}
+                  >
+                    ↻ Actualiser
+                  </button>
+                </div>
+
+                {pendingApprovalAds.length === 0 ? (
+                  <p className="empty">
+                    🎉 Aucune annonce en attente de validation pour le moment.
+                  </p>
+                ) : (
+                  <div className="moderation-list">
+                    {pendingApprovalAds.map((ad) => {
+                      const countdown = getModerationCountdown(ad.moderationDeadline);
+                      const busy = actionId === ad.id;
+                      const cover = ad.photoUrls && ad.photoUrls[0];
+                      return (
+                        <article key={ad.id} className="moderation-card">
+                          {cover && (
+                            <img
+                              src={cover}
+                              alt={ad.title}
+                              className="moderation-thumb"
+                              onClick={() =>
+                                setLightbox({
+                                  urls: ad.photoUrls,
+                                  index: 0,
+                                  title: ad.title,
+                                })
+                              }
+                            />
+                          )}
+                          <div className="moderation-body">
+                            <div className="moderation-top">
+                              <div className="badge-cluster">
+                                <span
+                                  className={`deadline-pill ${countdown.overdue ? 'overdue' : ''}`}
+                                >
+                                  {countdown.text}
+                                </span>
+                                <span className="category-badge">{ad.category}</span>
+                                {ad.location && (
+                                  <span className="location-badge">📍 {ad.location}</span>
+                                )}
+                              </div>
+                              <strong className="service-price">
+                                {ad.price !== null && ad.price !== undefined
+                                  ? `${Number(ad.price).toFixed(2).replace(/\.00$/, '')} €`
+                                  : 'À convenir'}
+                              </strong>
+                            </div>
+                            <h3>
+                              <a
+                                href={`/services/${ad.id}`}
+                                className="service-title-link"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  navigate('detail', ad.id);
+                                }}
+                              >
+                                #{ad.id} · {ad.title}
+                              </a>
+                            </h3>
+                            {ad.description && <p className="service-desc">{ad.description}</p>}
+                            <div className="moderation-meta">
+                              <span>
+                                Déposeur : <strong>{ad.publisherDisplayName}</strong> (@
+                                {ad.publisherUsername})
+                                {ad.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                              </span>
+                              <span>Soumise le {formatShortDate(ad.createdAt)}</span>
+                            </div>
+                            <div className="moderation-actions">
+                              <a
+                                href={`/services/${ad.id}`}
+                                className="view-service-link"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  navigate('detail', ad.id);
+                                }}
+                              >
+                                👁️ Détails
+                              </a>
+                              <button
+                                type="button"
+                                className="approve-btn"
+                                disabled={busy}
+                                onClick={() => handleApproveService(ad.id)}
+                              >
+                                {busy ? '...' : '✅ Valider & Publier'}
+                              </button>
+                              <button
+                                type="button"
+                                className="reject-btn"
+                                disabled={busy}
+                                onClick={() => handleRejectService(ad)}
+                              >
+                                ❌ Refuser
+                              </button>
+                              <button
+                                type="button"
+                                className="delete-btn"
+                                disabled={busy}
+                                onClick={() => handleServiceAction(ad.id, '', 'DELETE')}
+                              >
+                                Supprimer
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {rejectedAds.length > 0 && (
+                  <div className="rejected-section">
+                    <h3>❌ Annonces refusées ({rejectedAds.length})</h3>
+                    <div className="moderation-list">
+                      {rejectedAds.map((ad) => {
+                        const busy = actionId === ad.id;
+                        return (
+                          <article key={ad.id} className="moderation-card rejected">
+                            <div className="moderation-body">
+                              <div className="moderation-top">
+                                <strong>
+                                  #{ad.id} · {ad.title}
+                                </strong>
+                                <span className="mod-badge mod-rejected">❌ Refusée</span>
+                              </div>
+                              <p className="service-desc">
+                                Motif : {ad.moderationNote || 'Non précisé'} · Par @
+                                {ad.publisherUsername}
+                              </p>
+                              <div className="moderation-actions">
+                                <button
+                                  type="button"
+                                  className="approve-btn"
+                                  disabled={busy}
+                                  onClick={() => handleApproveService(ad.id)}
+                                >
+                                  ✅ Valider finalement
+                                </button>
+                                <button
+                                  type="button"
+                                  className="delete-btn"
+                                  disabled={busy}
+                                  onClick={() => handleServiceAction(ad.id, '', 'DELETE')}
+                                >
+                                  Supprimer
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {adminSubTab === 'payments' && (
               <div className="admin-revenue-section">
@@ -4343,6 +4734,20 @@ export default function App() {
                                 : ''}
                             </span>
                           )}
+                          {service.moderationStatus === 'PENDING_APPROVAL' && (
+                            <span className="mod-badge mod-pending">
+                              ⏳ Validation Admin (
+                              {getModerationCountdown(service.moderationDeadline).text})
+                            </span>
+                          )}
+                          {service.moderationStatus === 'REJECTED' && (
+                            <span
+                              className="mod-badge mod-rejected"
+                              title={service.moderationNote || ''}
+                            >
+                              ❌ Refusée
+                            </span>
+                          )}
                           <span className={`status-badge status-${service.status.toLowerCase()}`}>
                             {STATUS_LABELS[service.status] || service.status}
                           </span>
@@ -4359,6 +4764,11 @@ export default function App() {
                       </div>
 
                       <h3 className="service-title">{service.title}</h3>
+                      {service.moderationStatus === 'REJECTED' && service.moderationNote && (
+                        <div className="moderation-reject-note">
+                          Motif du refus : {service.moderationNote}
+                        </div>
+                      )}
                       {service.description && <p className="service-desc">{service.description}</p>}
 
                       {service.photoUrls && service.photoUrls.length > 0 && (
@@ -4480,7 +4890,18 @@ export default function App() {
                           </>
                         )}
 
-                        {service.status === 'OPEN' && (isPublisher || isAdmin) && (
+                        {service.moderationStatus === 'REJECTED' && (isPublisher || isAdmin) && (
+                          <button
+                            type="button"
+                            className="resubmit-btn"
+                            disabled={busy}
+                            onClick={() => handleResubmitService(service.id)}
+                          >
+                            ↻ Re-soumettre (24 h)
+                          </button>
+                        )}
+
+                        {isApprovedListing(service) && service.status === 'OPEN' && (isPublisher || isAdmin) && (
                           <button
                             type="button"
                             className="boost-btn"

@@ -138,6 +138,9 @@ public class StripePaymentService {
         if (!isAdmin && !isPublisher) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous ne pouvez booster que vos propres annonces.");
         }
+        if (!listing.isApproved()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Votre annonce doit d'abord être validée par un administrateur avant de pouvoir être boostée.");
+        }
 
         return createCheckout(
                 managed,
@@ -157,6 +160,9 @@ public class StripePaymentService {
         ServiceListing listing = serviceRepository.findById(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
 
+        if (!listing.isApproved()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cette annonce est en attente de validation par un administrateur.");
+        }
         if (listing.getPublisher().getId().equals(managed.getId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vous ne pouvez pas réserver votre propre annonce.");
         }
