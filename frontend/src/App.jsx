@@ -180,6 +180,7 @@ export default function App() {
 
   // Admin users state
   const [adminUsers, setAdminUsers] = useState([]);
+  const [adminSubTab, setAdminSubTab] = useState('payments'); // 'payments' | 'users' | 'categories'
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminBusyId, setAdminBusyId] = useState(null);
 
@@ -3535,7 +3536,7 @@ export default function App() {
               className={activeTab === 'admin' ? 'active admin-tab' : 'admin-tab'}
               onClick={() => setActiveTab('admin')}
             >
-              🛡️ Administration ({adminUsers.length || 'Utilisateurs'})
+              🛡️ Administration
             </button>
           )}
         </div>
@@ -3758,330 +3759,382 @@ export default function App() {
           </section>
         ) : activeTab === 'admin' && isAdmin ? (
           <section className="admin-panel">
-            <div className="admin-revenue-section">
-              <div className="payments-head">
-                <h2>💰 Revenus de la plateforme (Monétisation)</h2>
-                <button
-                  type="button"
-                  className="secondary-link"
-                  onClick={() => {
-                    loadAdminRevenue();
-                    loadAdminPayments();
-                  }}
-                  disabled={adminRevenueLoading || adminPaymentsLoading}
-                >
-                  ↻ Actualiser
-                </button>
-              </div>
-              {adminRevenueLoading && !adminRevenue ? (
-                <p className="empty">Chargement des revenus...</p>
-              ) : adminRevenue ? (
-                <div className="revenue-kpi-grid">
-                  <div className="revenue-kpi highlight">
-                    <span>Revenus plateforme</span>
-                    <strong>{formatCents(adminRevenue.totalPlatformRevenueCents)}</strong>
-                    <small>{adminRevenue.paidCount} paiements validés</small>
-                  </div>
-                  <div className="revenue-kpi">
-                    <span>Abonnements Pro</span>
-                    <strong>{formatCents(adminRevenue.proRevenueCents)}</strong>
-                    <small>{formatCents(paymentConfig.proPriceCents)} / 30j</small>
-                  </div>
-                  <div className="revenue-kpi">
-                    <span>Boosts « À la une »</span>
-                    <strong>{formatCents(adminRevenue.boostRevenueCents)}</strong>
-                    <small>{formatCents(paymentConfig.boostPriceCents)} / 7j</small>
-                  </div>
-                  <div className="revenue-kpi">
-                    <span>Commissions ({paymentConfig.commissionPercent}%)</span>
-                    <strong>{formatCents(adminRevenue.bookingCommissionCents)}</strong>
-                    <small>Volume brut : {formatCents(adminRevenue.totalGrossVolumeCents)}</small>
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="admin-all-payments">
-                <div className="payments-head">
-                  <h3>📋 Tous les paiements ({adminPayments.totalElements})</h3>
-                </div>
-
-                <div className="filter-bar admin-pay-filter">
-                  <input
-                    type="text"
-                    className="search-input"
-                    value={adminPaySearch}
-                    onChange={(e) => {
-                      setAdminPaySearch(e.target.value);
-                      setAdminPaymentsPage(1);
-                    }}
-                    placeholder="Rechercher un payeur, un payé, une annonce..."
-                  />
-                  <select
-                    value={adminPayProviderFilter}
-                    onChange={(e) => {
-                      setAdminPayProviderFilter(e.target.value);
-                      setAdminPaymentsPage(1);
-                    }}
-                  >
-                    <option value="ALL">Tous partenaires</option>
-                    <option value="STRIPE">💳 Stripe</option>
-                    <option value="FLUTTERWAVE">🦋 Flutterwave</option>
-                  </select>
-                  <select
-                    value={adminPayStatusFilter}
-                    onChange={(e) => {
-                      setAdminPayStatusFilter(e.target.value);
-                      setAdminPaymentsPage(1);
-                    }}
-                  >
-                    <option value="ALL">Tous statuts</option>
-                    <option value="PAID">Payé</option>
-                    <option value="PENDING">En attente</option>
-                    <option value="FAILED">Échoué</option>
-                    <option value="CANCELED">Annulé</option>
-                  </select>
-                </div>
-
-                {adminPaymentsLoading ? (
-                  <p className="empty">Chargement de la liste des paiements...</p>
-                ) : adminPayments.content.length === 0 ? (
-                  <p className="empty">Aucun paiement ne correspond à vos critères.</p>
-                ) : (
-                  <>
-                    <div className="admin-table-wrap">
-                      <table className="admin-table">
-                        <thead>
-                          <tr>
-                            <th>ID</th>
-                            <th>Date</th>
-                            <th>Payeur</th>
-                            <th>Payé (Bénéficiaire)</th>
-                            <th>Partenaire</th>
-                            <th>Type &amp; Motif</th>
-                            <th>Montant</th>
-                            <th>Part plateforme</th>
-                            <th>Statut</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {adminPayments.content.map((tx) => {
-                            const isPlatformPayee = tx.payeeUsername === 'platform';
-                            return (
-                              <tr key={tx.id}>
-                                <td>#{tx.id}</td>
-                                <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
-                                <td>
-                                  <div className="party-cell">
-                                    <strong>{tx.displayName || tx.username}</strong>
-                                    <span className="party-sub">@{tx.username}</span>
-                                  </div>
-                                </td>
-                                <td>
-                                  {isPlatformPayee ? (
-                                    <span className="platform-payee-pill">
-                                      🏛️ {tx.payeeDisplayName || 'Services Hub (Plateforme)'}
-                                    </span>
-                                  ) : (
-                                    <div className="party-cell">
-                                      <strong>{tx.payeeDisplayName}</strong>
-                                      <span className="party-sub">
-                                        @{tx.payeeUsername} · net {formatCents(tx.payeeAmountCents)}
-                                      </span>
-                                    </div>
-                                  )}
-                                </td>
-                                <td>
-                                  <span
-                                    className={`provider-badge ${
-                                      tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
-                                    }`}
-                                  >
-                                    {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
-                                  </span>
-                                </td>
-                                <td>
-                                  <div className="party-cell">
-                                    <strong>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</strong>
-                                    {tx.description && (
-                                      <span className="party-sub">{tx.description}</span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td>
-                                  <strong>{formatCents(tx.amountCents)}</strong>
-                                </td>
-                                <td>
-                                  <strong>{formatCents(tx.platformFeeCents)}</strong>
-                                </td>
-                                <td>
-                                  <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
-                                    {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {adminPayments.totalPages > 1 && (
-                      <nav className="pagination-bar" aria-label="Pagination des paiements">
-                        <span className="pagination-info">
-                          Paiements {adminPayments.page * adminPayments.size + 1}–
-                          {Math.min(
-                            (adminPayments.page + 1) * adminPayments.size,
-                            adminPayments.totalElements
-                          )}{' '}
-                          sur {adminPayments.totalElements} · Page {adminPayments.page + 1}/
-                          {adminPayments.totalPages} (20 / page)
-                        </span>
-                        <div className="pagination-controls">
-                          <button
-                            type="button"
-                            className="page-btn"
-                            disabled={adminPayments.page <= 0}
-                            onClick={() => setAdminPaymentsPage(adminPayments.page)}
-                          >
-                            ← Précédente
-                          </button>
-                          {Array.from({ length: adminPayments.totalPages }, (_, i) => i + 1).map(
-                            (p) => (
-                              <button
-                                type="button"
-                                key={p}
-                                className={`page-btn ${
-                                  p === adminPayments.page + 1 ? 'active' : ''
-                                }`}
-                                onClick={() => setAdminPaymentsPage(p)}
-                              >
-                                {p}
-                              </button>
-                            )
-                          )}
-                          <button
-                            type="button"
-                            className="page-btn"
-                            disabled={adminPayments.page + 1 >= adminPayments.totalPages}
-                            onClick={() => setAdminPaymentsPage(adminPayments.page + 2)}
-                          >
-                            Suivante →
-                          </button>
-                        </div>
-                      </nav>
-                    )}
-                  </>
-                )}
-              </div>
+            <div className="admin-subtabs" role="tablist" aria-label="Rubriques d'administration">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'payments'}
+                className={`admin-subtab ${adminSubTab === 'payments' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('payments')}
+              >
+                💰 Revenus &amp; Paiements
+                <span className="subtab-count">{adminPayments.totalElements}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'users'}
+                className={`admin-subtab ${adminSubTab === 'users' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('users')}
+              >
+                👥 Utilisateurs &amp; Rôles
+                <span className="subtab-count">{adminUsers.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'categories'}
+                className={`admin-subtab ${adminSubTab === 'categories' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('categories')}
+              >
+                🏷️ Catégories
+                <span className="subtab-count">{categories.length}</span>
+              </button>
             </div>
 
-            <h2>Gestion des utilisateurs et des rôles</h2>
-            {adminLoading ? (
-              <p className="empty">Chargement des comptes utilisateurs...</p>
-            ) : (
-              <div className="admin-table-wrap">
-                <table className="admin-table">
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>Utilisateur</th>
-                      <th>Nom affiché</th>
-                      <th>Email</th>
-                      <th>Téléphone</th>
-                      <th>Pays</th>
-                      <th>Plan</th>
-                      <th>Rôle</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {adminUsers.map((u) => {
-                      const isSelf = u.username === session.username;
-                      const busy = adminBusyId === u.id;
-                      return (
-                        <tr key={u.id}>
-                          <td>#{u.id}</td>
-                          <td>
-                            <strong>@{u.username}</strong>
-                            {isSelf && <span className="me-pill">Vous</span>}
-                          </td>
-                          <td>{u.displayName}</td>
-                          <td>{u.email || '—'}</td>
-                          <td>{u.phone || '—'}</td>
-                          <td>{formatCountryLabel(u.country, u.countryCode)}</td>
-                          <td>
-                            {u.pro ? (
-                              <span className="pro-badge" title={u.proUntil ? `Jusqu'au ${formatShortDate(u.proUntil)}` : 'Admin'}>
-                                ✨ PRO
-                              </span>
-                            ) : (
-                              <span className="free-pill">Gratuit</span>
-                            )}
-                          </td>
-                          <td>
-                            <select
-                              value={u.role}
-                              disabled={busy || isSelf}
-                              onChange={(e) => handleAdminChangeRole(u.id, e.target.value)}
-                            >
-                              <option value="CLIENT">Client</option>
-                              <option value="PUBLISHER">Déposeur d&apos;annonce</option>
-                              <option value="ADMIN">Administrateur</option>
-                            </select>
-                          </td>
-                          <td>
+            {adminSubTab === 'payments' && (
+              <div className="admin-revenue-section">
+                <div className="payments-head">
+                  <h2>💰 Revenus de la plateforme (Monétisation)</h2>
+                  <button
+                    type="button"
+                    className="secondary-link"
+                    onClick={() => {
+                      loadAdminRevenue();
+                      loadAdminPayments();
+                    }}
+                    disabled={adminRevenueLoading || adminPaymentsLoading}
+                  >
+                    ↻ Actualiser
+                  </button>
+                </div>
+                {adminRevenueLoading && !adminRevenue ? (
+                  <p className="empty">Chargement des revenus...</p>
+                ) : adminRevenue ? (
+                  <div className="revenue-kpi-grid">
+                    <div className="revenue-kpi highlight">
+                      <span>Revenus plateforme</span>
+                      <strong>{formatCents(adminRevenue.totalPlatformRevenueCents)}</strong>
+                      <small>{adminRevenue.paidCount} paiements validés</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Abonnements Pro</span>
+                      <strong>{formatCents(adminRevenue.proRevenueCents)}</strong>
+                      <small>{formatCents(paymentConfig.proPriceCents)} / 30j</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Boosts « À la une »</span>
+                      <strong>{formatCents(adminRevenue.boostRevenueCents)}</strong>
+                      <small>{formatCents(paymentConfig.boostPriceCents)} / 7j</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Commissions ({paymentConfig.commissionPercent}%)</span>
+                      <strong>{formatCents(adminRevenue.bookingCommissionCents)}</strong>
+                      <small>Volume brut : {formatCents(adminRevenue.totalGrossVolumeCents)}</small>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="admin-all-payments">
+                  <div className="payments-head">
+                    <h3>📋 Tous les paiements ({adminPayments.totalElements})</h3>
+                  </div>
+
+                  <div className="filter-bar admin-pay-filter">
+                    <input
+                      type="text"
+                      className="search-input"
+                      value={adminPaySearch}
+                      onChange={(e) => {
+                        setAdminPaySearch(e.target.value);
+                        setAdminPaymentsPage(1);
+                      }}
+                      placeholder="Rechercher un payeur, un payé, une annonce..."
+                    />
+                    <select
+                      value={adminPayProviderFilter}
+                      onChange={(e) => {
+                        setAdminPayProviderFilter(e.target.value);
+                        setAdminPaymentsPage(1);
+                      }}
+                    >
+                      <option value="ALL">Tous partenaires</option>
+                      <option value="STRIPE">💳 Stripe</option>
+                      <option value="FLUTTERWAVE">🦋 Flutterwave</option>
+                    </select>
+                    <select
+                      value={adminPayStatusFilter}
+                      onChange={(e) => {
+                        setAdminPayStatusFilter(e.target.value);
+                        setAdminPaymentsPage(1);
+                      }}
+                    >
+                      <option value="ALL">Tous statuts</option>
+                      <option value="PAID">Payé</option>
+                      <option value="PENDING">En attente</option>
+                      <option value="FAILED">Échoué</option>
+                      <option value="CANCELED">Annulé</option>
+                    </select>
+                  </div>
+
+                  {adminPaymentsLoading ? (
+                    <p className="empty">Chargement de la liste des paiements...</p>
+                  ) : adminPayments.content.length === 0 ? (
+                    <p className="empty">Aucun paiement ne correspond à vos critères.</p>
+                  ) : (
+                    <>
+                      <div className="admin-table-wrap">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>ID</th>
+                              <th>Date</th>
+                              <th>Payeur</th>
+                              <th>Payé (Bénéficiaire)</th>
+                              <th>Partenaire</th>
+                              <th>Type &amp; Motif</th>
+                              <th>Montant</th>
+                              <th>Part plateforme</th>
+                              <th>Statut</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {adminPayments.content.map((tx) => {
+                              const isPlatformPayee = tx.payeeUsername === 'platform';
+                              return (
+                                <tr key={tx.id}>
+                                  <td>#{tx.id}</td>
+                                  <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                                  <td>
+                                    <div className="party-cell">
+                                      <strong>{tx.displayName || tx.username}</strong>
+                                      <span className="party-sub">@{tx.username}</span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    {isPlatformPayee ? (
+                                      <span className="platform-payee-pill">
+                                        🏛️ {tx.payeeDisplayName || 'Services Hub (Plateforme)'}
+                                      </span>
+                                    ) : (
+                                      <div className="party-cell">
+                                        <strong>{tx.payeeDisplayName}</strong>
+                                        <span className="party-sub">
+                                          @{tx.payeeUsername} · net {formatCents(tx.payeeAmountCents)}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={`provider-badge ${
+                                        tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                                      }`}
+                                    >
+                                      {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <div className="party-cell">
+                                      <strong>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</strong>
+                                      {tx.description && (
+                                        <span className="party-sub">{tx.description}</span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong>{formatCents(tx.amountCents)}</strong>
+                                  </td>
+                                  <td>
+                                    <strong>{formatCents(tx.platformFeeCents)}</strong>
+                                  </td>
+                                  <td>
+                                    <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
+                                      {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {adminPayments.totalPages > 1 && (
+                        <nav className="pagination-bar" aria-label="Pagination des paiements">
+                          <span className="pagination-info">
+                            Paiements {adminPayments.page * adminPayments.size + 1}–
+                            {Math.min(
+                              (adminPayments.page + 1) * adminPayments.size,
+                              adminPayments.totalElements
+                            )}{' '}
+                            sur {adminPayments.totalElements} · Page {adminPayments.page + 1}/
+                            {adminPayments.totalPages} (20 / page)
+                          </span>
+                          <div className="pagination-controls">
                             <button
                               type="button"
-                              className="delete-btn"
-                              disabled={busy || isSelf}
-                              onClick={() => handleAdminDeleteUser(u.id)}
+                              className="page-btn"
+                              disabled={adminPayments.page <= 0}
+                              onClick={() => setAdminPaymentsPage(adminPayments.page)}
                             >
-                              Supprimer
+                              ← Précédente
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            {Array.from({ length: adminPayments.totalPages }, (_, i) => i + 1).map(
+                              (p) => (
+                                <button
+                                  type="button"
+                                  key={p}
+                                  className={`page-btn ${
+                                    p === adminPayments.page + 1 ? 'active' : ''
+                                  }`}
+                                  onClick={() => setAdminPaymentsPage(p)}
+                                >
+                                  {p}
+                                </button>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              className="page-btn"
+                              disabled={adminPayments.page + 1 >= adminPayments.totalPages}
+                              onClick={() => setAdminPaymentsPage(adminPayments.page + 2)}
+                            >
+                              Suivante →
+                            </button>
+                          </div>
+                        </nav>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             )}
-            <div className="admin-section">
-              <h2>Paramétrage des catégories (Base de données)</h2>
-              <form className="category-form" onSubmit={handleAddCategory}>
-                <input
-                  type="text"
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                  placeholder="Nouvelle catégorie (ex. Photographie, Coaching...)"
-                  minLength={2}
-                  maxLength={60}
-                  disabled={categoryBusy}
-                />
-                <button
-                  type="submit"
-                  className="primary-btn"
-                  disabled={categoryBusy || newCategoryName.trim().length < 2}
-                >
-                  + Ajouter
-                </button>
-              </form>
-              <div className="category-chips">
-                {categories.map((cat) => (
-                  <span key={cat.id} className="category-chip">
-                    {cat.name}
-                    <button
-                      type="button"
-                      title="Supprimer cette catégorie"
-                      disabled={categoryBusy || categories.length <= 1}
-                      onClick={() => handleDeleteCategory(cat.id)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
+
+            {adminSubTab === 'users' && (
+              <div className="admin-section">
+                <div className="payments-head">
+                  <h2>👥 Gestion des utilisateurs et des rôles ({adminUsers.length})</h2>
+                  <button
+                    type="button"
+                    className="secondary-link"
+                    onClick={loadAdminUsers}
+                    disabled={adminLoading}
+                  >
+                    ↻ Actualiser
+                  </button>
+                </div>
+                {adminLoading ? (
+                  <p className="empty">Chargement des comptes utilisateurs...</p>
+                ) : (
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Utilisateur</th>
+                          <th>Nom affiché</th>
+                          <th>Email</th>
+                          <th>Téléphone</th>
+                          <th>Pays</th>
+                          <th>Plan</th>
+                          <th>Rôle</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {adminUsers.map((u) => {
+                          const isSelf = u.username === session.username;
+                          const busy = adminBusyId === u.id;
+                          return (
+                            <tr key={u.id}>
+                              <td>#{u.id}</td>
+                              <td>
+                                <strong>@{u.username}</strong>
+                                {isSelf && <span className="me-pill">Vous</span>}
+                              </td>
+                              <td>{u.displayName}</td>
+                              <td>{u.email || '—'}</td>
+                              <td>{u.phone || '—'}</td>
+                              <td>{formatCountryLabel(u.country, u.countryCode)}</td>
+                              <td>
+                                {u.pro ? (
+                                  <span className="pro-badge" title={u.proUntil ? `Jusqu'au ${formatShortDate(u.proUntil)}` : 'Admin'}>
+                                    ✨ PRO
+                                  </span>
+                                ) : (
+                                  <span className="free-pill">Gratuit</span>
+                                )}
+                              </td>
+                              <td>
+                                <select
+                                  value={u.role}
+                                  disabled={busy || isSelf}
+                                  onChange={(e) => handleAdminChangeRole(u.id, e.target.value)}
+                                >
+                                  <option value="CLIENT">Client</option>
+                                  <option value="PUBLISHER">Déposeur d&apos;annonce</option>
+                                  <option value="ADMIN">Administrateur</option>
+                                </select>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="delete-btn"
+                                  disabled={busy || isSelf}
+                                  onClick={() => handleAdminDeleteUser(u.id)}
+                                >
+                                  Supprimer
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
+
+            {adminSubTab === 'categories' && (
+              <div className="admin-section">
+                <h2>🏷️ Paramétrage des catégories ({categories.length})</h2>
+                <form className="category-form" onSubmit={handleAddCategory}>
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="Nouvelle catégorie (ex. Photographie, Coaching...)"
+                    minLength={2}
+                    maxLength={60}
+                    disabled={categoryBusy}
+                  />
+                  <button
+                    type="submit"
+                    className="primary-btn"
+                    disabled={categoryBusy || newCategoryName.trim().length < 2}
+                  >
+                    + Ajouter
+                  </button>
+                </form>
+                <div className="category-chips">
+                  {categories.map((cat) => (
+                    <span key={cat.id} className="category-chip">
+                      {cat.name}
+                      <button
+                        type="button"
+                        title="Supprimer cette catégorie"
+                        disabled={categoryBusy || categories.length <= 1}
+                        onClick={() => handleDeleteCategory(cat.id)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         ) : (
           <>
