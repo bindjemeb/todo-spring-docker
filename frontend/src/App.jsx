@@ -682,7 +682,7 @@ export default function App() {
         body: formData,
       });
       if (!res.ok) {
-        setError(await extractErrorMessage(res, "Impossible d'ajouter ces photos."));
+        setError(await extractErrorMessage(res, "Impossible d'ajouter ces photos.."));
         return;
       }
       const updated = await res.json();
