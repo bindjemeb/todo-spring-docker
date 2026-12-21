@@ -109,7 +109,7 @@ export default function App() {
   const userRole = session?.role || null;
   const isAdmin = userRole === 'ADMIN';
   const canPublish = userRole === 'PUBLISHER' || isAdmin;
-  const canBook = userRole === 'CLIENT' || isAdmin;
+  const canBook = Boolean(session?.token);
 
   function navigate(nextRoute) {
     const pathMap = {
@@ -1129,7 +1129,7 @@ export default function App() {
                             {session?.token ? (busy ? '...' : 'Réserver') : 'Se connecter'}
                           </button>
                         )}
-                        {isAdmin && !isPub && (
+                        {isAdmin && (
                           <button
                             type="button"
                             className="delete-btn"
@@ -2174,31 +2174,28 @@ export default function App() {
                           </>
                         )}
 
-                        {(isPublisher || isAdmin) && (
-                          <>
-                            {(service.photoUrls?.length || 0) < MAX_PHOTOS && (
-                              <label className="add-photo-inline-btn">
-                                📷 + Photos ({service.photoUrls?.length || 0}/{MAX_PHOTOS})
-                                <input
-                                  type="file"
-                                  accept="image/jpeg,image/png,image/webp,image/gif"
-                                  multiple
-                                  disabled={busy}
-                                  onChange={(e) => handleUploadMorePhotos(service.id, e)}
-                                />
-                              </label>
-                            )}
-                            <button
-                              type="button"
-                              className="delete-btn"
+                        {(isPublisher || isAdmin) && (service.photoUrls?.length || 0) < MAX_PHOTOS && (
+                          <label className="add-photo-inline-btn">
+                            📷 + Photos ({service.photoUrls?.length || 0}/{MAX_PHOTOS})
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/gif"
+                              multiple
                               disabled={busy}
-                              onClick={() => handleServiceAction(service.id, '', 'DELETE')}
-                            >
-                              {isAdmin && !isPublisher
-                                ? "Supprimer l'annonce (Admin)"
-                                : "Supprimer l'annonce"}
-                            </button>
-                          </>
+                              onChange={(e) => handleUploadMorePhotos(service.id, e)}
+                            />
+                          </label>
+                        )}
+
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="delete-btn"
+                            disabled={busy}
+                            onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                          >
+                            Supprimer l&apos;annonce (Admin)
+                          </button>
                         )}
                       </div>
                     </article>

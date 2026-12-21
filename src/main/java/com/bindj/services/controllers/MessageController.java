@@ -211,12 +211,6 @@ public class MessageController {
             }
             recipient = threadClient;
         } else {
-            if (sender.getRole() == Role.PUBLISHER) {
-                throw new ResponseStatusException(
-                        HttpStatus.FORBIDDEN,
-                        "Seul un compte Client (ou Admin) peut initier un message vers un producteur."
-                );
-            }
             threadClient = sender;
             recipient = publisher;
         }
