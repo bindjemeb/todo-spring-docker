@@ -54,8 +54,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/services", "/api/services/photos/*", "/api/categories").permitAll()
-                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/health").permitAll()
-                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/health").permitAll()
+                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/**", "/api/categories/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/services", "/api/services/*/photos").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/services/**").hasAnyRole("PUBLISHER", "ADMIN")

@@ -3,11 +3,15 @@ package com.bindj.services.controllers;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.enums.Role;
 import com.bindj.services.repositories.AppUserRepository;
+import com.bindj.services.security.JwtAuthFilter;
 import com.bindj.services.security.JwtService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +23,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.util.regex.Pattern;
 
 @RestController
@@ -82,7 +87,7 @@ public class AuthController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Créer un compte Client ou Déposeur d'annonce (email et téléphone uniques)")
-    public AuthResponse register(@RequestBody RegisterRequest req) {
+    public AuthResponse register(@RequestBody RegisterRequest req, HttpServletResponse response) {
         String username = req.username() == null ? "" : req.username().trim().toLowerCase();
         String email = req.email() == null ? "" : req.email().trim().toLowerCase();
         String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
@@ -121,12 +126,13 @@ public class AuthController {
         userRepository.save(user);
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
+        addJwtCookie(response, token);
         return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
     }
 
     @PostMapping("/login")
     @Operation(summary = "Se connecter par nom d'utilisateur ou email et obtenir un token JWT")
-    public AuthResponse login(@RequestBody LoginRequest req) {
+    public AuthResponse login(@RequestBody LoginRequest req, HttpServletResponse response) {
         String identifier = req.username() == null ? "" : req.username().trim().toLowerCase();
         String password = req.password() == null ? "" : req.password();
 
@@ -139,7 +145,31 @@ public class AuthController {
         }
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
+        addJwtCookie(response, token);
         return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+    }
+
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Se déconnecter et effacer le cookie JWT")
+    public void logout(HttpServletResponse response) {
+        ResponseCookie expired = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, "")
+                .httpOnly(true)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(0)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
+    }
+
+    private void addJwtCookie(HttpServletResponse response, String token) {
+        ResponseCookie cookie = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, token)
+                .httpOnly(true)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(Duration.ofHours(24))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
     @GetMapping("/me")

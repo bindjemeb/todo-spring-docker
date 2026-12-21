@@ -54,7 +54,7 @@ export default function App() {
 
   // Services state
   const [services, setServices] = useState([]);
-  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'announcements' | 'bookings' | 'admin'
+  const [activeTab, setActiveTab] = useState('announcements'); // 'announcements' | 'bookings' | 'messages' | 'admin'
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -146,9 +146,14 @@ export default function App() {
     }
   }
 
+  function defaultTabForRole(role) {
+    return role === 'CLIENT' ? 'bookings' : 'announcements';
+  }
+
   function handleLogout() {
+    fetch(`${AUTH_API}/logout`, { method: 'POST' }).catch(() => {});
     saveSession(null);
-    setActiveTab('all');
+    setActiveTab('announcements');
     setShowForm(false);
     setAdminUsers([]);
     setConversations([]);
@@ -327,6 +332,7 @@ export default function App() {
       return;
     }
     const isPub = service.publisherUsername === session.username;
+    navigate('services');
     setActiveTab('messages');
     setShowForm(false);
     setError('');
@@ -400,6 +406,22 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (route === 'services') {
+      if (!session?.token) {
+        navigate('login');
+        return;
+      }
+      if (
+        (activeTab === 'announcements' && !canPublish) ||
+        (activeTab === 'bookings' && !canBook) ||
+        (activeTab === 'admin' && !isAdmin)
+      ) {
+        setActiveTab(defaultTabForRole(userRole));
+      }
+    }
+  }, [route, session?.token, userRole, canPublish, canBook, isAdmin, activeTab]);
+
+  useEffect(() => {
     if (route === 'services' || route === 'home') {
       loadServices();
       loadCategories();
@@ -468,20 +490,21 @@ export default function App() {
       }
 
       const data = await res.json();
+      const nextRole = data.role || 'CLIENT';
       saveSession({
         token: data.token,
         username: data.username,
         displayName: data.displayName || data.username,
         email: data.email || '',
         phone: data.phone || '',
-        role: data.role || 'CLIENT',
+        role: nextRole,
       });
       setUsername('');
       setEmail('');
       setPhone('');
       setDisplayName('');
       setPassword('');
-      setActiveTab('all');
+      setActiveTab(defaultTabForRole(nextRole));
       navigate('services');
     } catch {
       setAuthError("Impossible de contacter l'API d'authentification.");
@@ -879,8 +902,19 @@ export default function App() {
     navigate(targetRoute);
   }
 
-  // 1. Page de présentation (Accueil)
+  // 1. Page de présentation & Catalogue public (Accueil)
   if (route === 'home') {
+    const homeQuery = search.trim().toLowerCase();
+    const filteredHomeServices = services.filter((s) => {
+      if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
+      if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
+      if (homeQuery) {
+        const hay = `${s.title} ${s.description || ''} ${s.location || ''} ${s.category} ${s.publisherDisplayName}`.toLowerCase();
+        if (!hay.includes(homeQuery)) return false;
+      }
+      return true;
+    });
+
     return (
       <div className="landing-backdrop">
         <div className="landing-page">
@@ -890,21 +924,16 @@ export default function App() {
             Services Hub
           </a>
           <div className="nav-links">
-            <a
-              href="/services"
-              className="nav-link"
-              onClick={(e) => handleNavClick(e, 'services')}
-            >
-              Annonces
-            </a>
-            <a
-              href="http://localhost:8080/swagger-ui.html"
-              className="nav-link"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Swagger API ↗
-            </a>
+            {isAdmin && (
+              <a
+                href="/swagger-ui.html"
+                className="nav-link"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Swagger API ↗
+              </a>
+            )}
             {session?.token ? (
               <>
                 <a
@@ -955,17 +984,6 @@ export default function App() {
             prestations, en tant que <strong>Client</strong> pour réserver des services, ou
             connectez-vous en <strong>Administrateur</strong> pour superviser la plateforme.
           </p>
-          {!session?.token && (
-            <div className="hero-actions">
-              <a
-                href="/services"
-                className="cta-secondary"
-                onClick={(e) => handleNavClick(e, 'services')}
-              >
-                Parcourir les annonces
-              </a>
-            </div>
-          )}
         </section>
 
         <section className="features">
@@ -994,59 +1012,138 @@ export default function App() {
 
         <section className="home-listings">
           <div className="home-listings-head">
-            <h2>Annonces récentes ({services.length})</h2>
-            <a
-              href="/services"
-              className="home-see-all"
-              onClick={(e) => handleNavClick(e, 'services')}
-            >
-              Voir tout le catalogue →
-            </a>
+            <h2>Catalogue des annonces ({filteredHomeServices.length} / {services.length})</h2>
+            {session?.token && (
+              <a
+                href="/services"
+                className="home-see-all"
+                onClick={(e) => handleNavClick(e, 'services')}
+              >
+                Gérer mes services →
+              </a>
+            )}
           </div>
+
+          <div className="filter-bar home-filter-bar">
+            <input
+              type="text"
+              className="search-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rechercher un service, une ville, un déposeur..."
+            />
+            <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+              <option value="ALL">Toutes catégories</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="ALL">Tous statuts</option>
+              <option value="OPEN">Disponible</option>
+              <option value="RESERVED">Réservé</option>
+              <option value="COMPLETED">Terminé</option>
+            </select>
+          </div>
+
+          {error && (
+            <div className="alert">
+              <span>{error}</span>
+              <button type="button" className="retry-btn" onClick={loadServices}>
+                Actualiser
+              </button>
+            </div>
+          )}
+
           {loading ? (
             <p className="home-listings-empty">Chargement des annonces...</p>
-          ) : services.length === 0 ? (
+          ) : filteredHomeServices.length === 0 ? (
             <p className="home-listings-empty">
-              Aucune annonce publiée pour le moment. Connectez-vous pour déposer la première !
+              Aucune annonce ne correspond à vos critères de recherche.
             </p>
           ) : (
             <div className="home-listings-grid">
-              {services.slice(0, 9).map((service) => (
-                <article
-                  key={service.id}
-                  className="home-listing-card"
-                  onClick={() => navigate('services')}
-                >
-                  {service.photoUrls && service.photoUrls.length > 0 && (
-                    <div className="home-listing-photo">
-                      <img src={service.photoUrls[0]} alt={service.title} />
-                    </div>
-                  )}
-                  <div className="home-listing-body">
-                    <div className="home-listing-top">
-                      <span className={`status-badge status-${service.status.toLowerCase()}`}>
-                        {STATUS_LABELS[service.status] || service.status}
-                      </span>
-                      <span className="home-listing-price">
-                        {service.price !== null && service.price !== undefined
-                          ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
-                          : 'À convenir'}
-                      </span>
-                    </div>
-                    <h3>{service.title}</h3>
-                    <div className="home-listing-meta">
-                      <span>{service.category}</span>
-                      {service.location && <span>• 📍 {service.location}</span>}
-                    </div>
-                    {service.description && (
-                      <p className="home-listing-desc">{service.description}</p>
+              {filteredHomeServices.map((service) => {
+                const isPub = session?.username && service.publisherUsername === session.username;
+                const busy = actionId === service.id;
+                return (
+                  <article key={service.id} className="home-listing-card">
+                    {service.photoUrls && service.photoUrls.length > 0 && (
+                      <div className="home-listing-photo">
+                        <img
+                          src={service.photoUrls[0]}
+                          alt={service.title}
+                          onClick={() =>
+                            setLightbox({
+                              urls: service.photoUrls,
+                              index: 0,
+                              title: service.title,
+                            })
+                          }
+                        />
+                      </div>
                     )}
-                    <div className="home-listing-pub">
-                      Par <strong>{service.publisherDisplayName}</strong>
+                    <div className="home-listing-body">
+                      <div className="home-listing-top">
+                        <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                          {STATUS_LABELS[service.status] || service.status}
+                        </span>
+                        <span className="home-listing-price">
+                          {service.price !== null && service.price !== undefined
+                            ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
+                            : 'À convenir'}
+                        </span>
+                      </div>
+                      <h3>{service.title}</h3>
+                      <div className="home-listing-meta">
+                        <span>{service.category}</span>
+                        {service.location && <span>• 📍 {service.location}</span>}
+                      </div>
+                      {service.description && (
+                        <p className="home-listing-desc">{service.description}</p>
+                      )}
+                      <div className="home-listing-pub">
+                        Par <strong>{service.publisherDisplayName}</strong>
+                        {isPub && <span className="me-pill">Vous</span>}
+                      </div>
+                      <div className="home-listing-actions">
+                        {!isPub && (!session?.token || canBook) && (
+                          <button
+                            type="button"
+                            className="contact-btn"
+                            disabled={busy}
+                            onClick={() => openMessagingForService(service)}
+                          >
+                            💬 Contacter
+                          </button>
+                        )}
+                        {service.status === 'OPEN' && !isPub && (!session?.token || canBook) && (
+                          <button
+                            type="button"
+                            className="book-btn"
+                            disabled={busy}
+                            onClick={() => handleServiceAction(service.id, 'book')}
+                          >
+                            {session?.token ? (busy ? '...' : 'Réserver') : 'Se connecter'}
+                          </button>
+                        )}
+                        {isAdmin && !isPub && (
+                          <button
+                            type="button"
+                            className="delete-btn"
+                            disabled={busy}
+                            onClick={() => handleServiceAction(service.id, '', 'DELETE')}
+                          >
+                            Supprimer (Admin)
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
@@ -1054,18 +1151,48 @@ export default function App() {
         <footer className="footer">
           <span>Services Hub — Spring Boot + React + PostgreSQL + RBAC JWT</span>
           <div className="footer-links">
-            <a href="/connexion" onClick={(e) => handleNavClick(e, 'login')}>
-              Page de connexion
-            </a>
-            <a href="/services" onClick={(e) => handleNavClick(e, 'services')}>
-              Catalogue des services
-            </a>
-            <a href="http://localhost:8080/swagger-ui.html" target="_blank" rel="noreferrer">
-              Documentation Swagger
-            </a>
+            {!session?.token && (
+              <a href="/connexion" onClick={(e) => handleNavClick(e, 'login')}>
+                Page de connexion
+              </a>
+            )}
+            {session?.token && (
+              <a href="/services" onClick={(e) => handleNavClick(e, 'services')}>
+                Mon espace
+              </a>
+            )}
+            {isAdmin && (
+              <a href="/swagger-ui.html" target="_blank" rel="noreferrer">
+                Documentation Swagger
+              </a>
+            )}
           </div>
         </footer>
         </div>
+
+        {lightbox && (
+          <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+            <div className="lightbox-content" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="lightbox-close"
+                onClick={() => setLightbox(null)}
+                aria-label="Fermer"
+              >
+                ×
+              </button>
+              <img
+                src={lightbox.urls[lightbox.index]}
+                alt={`${lightbox.title} - photo ${lightbox.index + 1}`}
+              />
+              <div className="lightbox-footer">
+                <span>
+                  {lightbox.title} ({lightbox.index + 1}/{lightbox.urls.length})
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1086,14 +1213,6 @@ export default function App() {
               <h1>Espace Utilisateur</h1>
               <p className="subtitle">Connectez-vous ou créez votre compte avec votre rôle</p>
             </div>
-            <a
-              className="swagger-link"
-              href="http://localhost:8080/swagger-ui.html"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Swagger API ↗
-            </a>
           </header>
 
           <div className="auth-tabs">
@@ -1353,18 +1472,19 @@ export default function App() {
     );
   }
 
-  // 3. Plateforme de Services (/services)
+  // 3. Mon espace (/services) — uniquement les services de la personne connectée
   const myUsername = session?.username;
-  const openCount = services.filter((s) => s.status === 'OPEN').length;
   const myAnnouncements = services.filter((s) => myUsername && s.publisherUsername === myUsername);
   const myBookings = services.filter((s) => myUsername && s.clientUsername === myUsername);
 
   const tabBaseList =
-    activeTab === 'announcements'
-      ? myAnnouncements
-      : activeTab === 'bookings'
+    activeTab === 'bookings'
       ? myBookings
-      : services;
+      : activeTab === 'announcements'
+      ? myAnnouncements
+      : canPublish
+      ? myAnnouncements
+      : myBookings;
 
   const query = search.trim().toLowerCase();
   const visibleServices = tabBaseList.filter((s) => {
@@ -1382,7 +1502,7 @@ export default function App() {
       <main className="card wide-card">
         <header className="header">
           <div>
-            <h1>Services Hub</h1>
+            <h1>Mon espace</h1>
             <p className="subtitle">
               {session?.token ? (
                 <>
@@ -1393,22 +1513,24 @@ export default function App() {
                   </span>
                 </>
               ) : (
-                'Parcourez les annonces — connectez-vous pour déposer ou réserver un service'
+                'Connectez-vous pour accéder à vos services'
               )}
             </p>
           </div>
           <div className="header-actions">
             <a href="/" className="secondary-link" onClick={(e) => handleNavClick(e, 'home')}>
-              Accueil
+              Accueil &amp; Catalogue
             </a>
-            <a
-              className="swagger-link"
-              href="http://localhost:8080/swagger-ui.html"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Swagger API ↗
-            </a>
+            {isAdmin && (
+              <a
+                className="swagger-link"
+                href="/swagger-ui.html"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Swagger API ↗
+              </a>
+            )}
             {session?.token ? (
               <>
                 {canPublish && (
@@ -1416,7 +1538,9 @@ export default function App() {
                     type="button"
                     className="publish-toggle-btn"
                     onClick={() => {
-                      if (activeTab === 'admin') setActiveTab('all');
+                      if (activeTab === 'admin' || activeTab === 'messages') {
+                        setActiveTab('announcements');
+                      }
                       setShowForm((v) => !v);
                     }}
                   >
@@ -1598,13 +1722,6 @@ export default function App() {
         )}
 
         <div className="view-tabs">
-          <button
-            type="button"
-            className={activeTab === 'all' ? 'active' : ''}
-            onClick={() => setActiveTab('all')}
-          >
-            Catalogue ({services.length}) · <strong>{openCount} dispo</strong>
-          </button>
           {canPublish && (
             <button
               type="button"
