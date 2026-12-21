@@ -14,8 +14,20 @@ docker compose up -d --build --force-recreate
 
 - **Page de présentation & Catalogue React** : `http://localhost:3000`
 - **Page de connexion** : `http://localhost:3000/connexion`
-- **Interface Swagger UI** : `http://localhost:8080/swagger-ui.html`
+- **Interface Swagger UI (ADMIN uniquement)** : `http://localhost:3000/swagger-ui.html`
+- **Grafana (Logs & Métriques)** : `http://localhost:3001` *(identifiants : `admin` / `admin`)*
+- **Prometheus (Métriques Spring Boot Actuator)** : `http://localhost:9090`
+- **Interface Grafana Alloy (pipeline de collecte)** : `http://localhost:12345`
 - **API Services** : `http://localhost:8080/api/services`
+
+## Observabilité : Grafana + Loki + Alloy + Prometheus
+
+- **Logs (Loki + Grafana Alloy)** : les logs de **Spring Boot (`app`)**, **React/Nginx (`frontend`)** et **PostgreSQL (`db`)** sont collectés automatiquement par **Grafana Alloy** et consultables dans le dashboard **« Services Hub — Logs & Requêtes »** (`http://localhost:3001/d/services-hub-logs`).
+- **Métriques (Prometheus + Micrometer)** : Prometheus scrape `/actuator/prometheus` toutes les 5 s ; le dashboard **« Services Hub — Métriques JVM & API (Prometheus) »** (`http://localhost:3001/d/services-hub-metrics`) affiche le statut Spring Boot, les requêtes/s par endpoint, la latence, la mémoire JVM Heap, le CPU, les threads et les connexions PostgreSQL HikariCP.
+- Exemples de requêtes LogQL dans **Explore → Loki** :
+  - `{service="app"} |= "[HTTP]"` — toutes les requêtes API Spring Boot (méthode, statut, durée, utilisateur)
+  - `{service="app"} |~ "ERROR|WARN"` — erreurs et avertissements Spring Boot
+  - `{service="db"}` — logs PostgreSQL
 
 ## Rôles et permissions
 
@@ -42,7 +54,29 @@ docker compose up -d --build --force-recreate
 - `GET /api/admin/users` — Lister les utilisateurs (`ADMIN`)
 - `PATCH /api/admin/users/{id}/role` — Changer le rôle d'un utilisateur (`ADMIN`)
 - `DELETE /api/admin/users/{id}` — Supprimer un utilisateur (`ADMIN`)
+- `GET /api/reviews/provider/{username}` — Note moyenne et avis d'un prestataire (public)
+- `POST /api/reviews/service/{id}` — Publier un avis 1–5 ★ sur un service terminé (Client ou `ADMIN`)
+- `GET /api/payments/config` — Tarifs, limites Gratuit/Pro et statut Stripe
+- `POST /api/payments/checkout/pro` — Passer au **Compte Pro** (14,90 € / 30 jours)
+- `POST /api/payments/checkout/boost/{id}` — Booster une annonce **« ⭐ À la une »** (3,90 € / 7 jours)
+- `POST /api/payments/checkout/booking/{id}` — Payer & réserver un service via Stripe (10 % de commission plateforme)
+- `GET /api/payments/my-history` — Historique personnel des paiements
+- `GET /api/payments/admin/revenue` — Tableau de bord des revenus plateforme (`ADMIN`)
+- `POST /api/payments/webhook` — Webhook officiel Stripe (`checkout.session.completed`)
 - `GET /api/health` — Vérification de santé
+
+## Monétisation & Configuration Paiements (Stripe & Flutterwave)
+
+- **Pays utilisateur** : sélectionné à l'inscription et modifiable dans `/profil` ; pré-sélectionne automatiquement **Flutterwave (Mobile Money + FCFA)** pour les pays africains ou **Stripe (CB EUR)** pour l'Europe.
+- **Plan Gratuit vs Compte Pro (14,90 € / 30j)** :
+  - Gratuit : **2 annonces actives** (`OPEN`/`RESERVED`) et **1 photo** par annonce.
+  - Pro : **annonces illimitées**, **4 photos** par annonce et badge **`✨ PRO`** (`ADMIN` dispose toujours des privilèges Pro).
+- **Annonces « ⭐ À la une » (3,90 € / 7j)** : remontent automatiquement en tête du catalogue avec un encadré doré.
+- **Avis & Notes (1–5 ★)** : le client peut noter le prestataire une fois le service marqué **Terminé**.
+- **Mode Démo vs Paiements réels** :
+  - Sans clé configurée, un **mode démo local** s'affiche pour **Stripe** et **Flutterwave** (Orange Money, MTN MoMo, Wave, M-Pesa, CB) afin de tout tester immédiatement.
+  - Pour activer **Stripe** en réel : définissez `STRIPE_SECRET_KEY` et `STRIPE_WEBHOOK_SECRET` (`/api/payments/webhook`).
+  - Pour activer **Flutterwave** en réel : définissez `FLUTTERWAVE_SECRET_KEY` et `FLUTTERWAVE_WEBHOOK_HASH` (`/api/payments/webhook/flutterwave`).
 
 ## Arrêter le projet
 

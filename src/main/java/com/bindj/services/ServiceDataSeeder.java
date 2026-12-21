@@ -1,15 +1,21 @@
 package com.bindj.services;
 
+import com.bindj.services.controllers.AuthController;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.Category;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
+import com.bindj.services.entities.ServiceReview;
+import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.ServiceReviewRepository;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
@@ -31,6 +37,8 @@ import java.util.Set;
 @Order(30)
 public class ServiceDataSeeder implements CommandLineRunner {
 
+    private static final Logger log = LogManager.getLogger(ServiceDataSeeder.class);
+
     private static final Set<String> LEGACY_GENERIC_PHOTOS = Set.of(
             "bricolage.jpg",
             "informatique.jpg",
@@ -45,6 +53,7 @@ public class ServiceDataSeeder implements CommandLineRunner {
     private final CategoryRepository categoryRepository;
     private final ServiceListingRepository serviceRepository;
     private final ServicePhotoRepository photoRepository;
+    private final ServiceReviewRepository reviewRepository;
     private final PasswordEncoder passwordEncoder;
 
     public ServiceDataSeeder(
@@ -52,12 +61,14 @@ public class ServiceDataSeeder implements CommandLineRunner {
             CategoryRepository categoryRepository,
             ServiceListingRepository serviceRepository,
             ServicePhotoRepository photoRepository,
+            ServiceReviewRepository reviewRepository,
             PasswordEncoder passwordEncoder
     ) {
         this.userRepository = userRepository;
         this.categoryRepository = categoryRepository;
         this.serviceRepository = serviceRepository;
         this.photoRepository = photoRepository;
+        this.reviewRepository = reviewRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -75,11 +86,33 @@ public class ServiceDataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        AppUser p1 = ensureUser("amina.diallo", "Amina Diallo", "amina.diallo@demo.local", "+33610000001", Role.PUBLISHER);
-        AppUser p2 = ensureUser("kwame.mensah", "Kwame Mensah", "kwame.mensah@demo.local", "+33610000002", Role.PUBLISHER);
-        AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", Role.PUBLISHER);
-        AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", Role.PUBLISHER);
-        AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", Role.CLIENT);
+        AppUser p1 = ensureUser("amina.diallo", "Amina Diallo", "amina.diallo@demo.local", "+33610000001", "Sénégal", "SN", Role.PUBLISHER);
+        AppUser p2 = ensureUser("kwame.mensah", "Kwame Mensah", "kwame.mensah@demo.local", "+33610000002", "Côte d'Ivoire", "CI", Role.PUBLISHER);
+        AppUser p3 = ensureUser("fatou.ndiaye", "Fatou Ndiaye", "fatou.ndiaye@demo.local", "+33610000003", "Cameroun", "CM", Role.PUBLISHER);
+        AppUser p4 = ensureUser("youssef.benali", "Youssef Benali", "youssef.benali@demo.local", "+33610000004", "France", "FR", Role.PUBLISHER);
+        AppUser demoClient = ensureUser("paul.kone", "Paul Koné", "paul.kone@demo.local", "+33620000001", "Cameroun", "CM", Role.CLIENT);
+
+        // Complète le pays et le code pays sur tous les comptes existants qui n'en ont pas encore
+        for (AppUser u : userRepository.findAll()) {
+            boolean dirty = false;
+            if (u.getCountry() == null || u.getCountry().isBlank()) {
+                u.setCountry("France");
+                dirty = true;
+            }
+            if (u.getCountryCode() == null || u.getCountryCode().isBlank()) {
+                u.setCountryCode(AuthController.resolveCountryCode(null, u.getCountry()));
+                dirty = true;
+            }
+            if (dirty) {
+                userRepository.save(u);
+            }
+        }
+
+        // Active le statut Pro sur Amina Diallo pour la démo
+        if (!p1.isPro()) {
+            p1.setProUntil(Instant.now().plus(30, ChronoUnit.DAYS));
+            userRepository.save(p1);
+        }
 
         List<AppUser> publishers = List.of(p1, p2, p3, p4);
 
@@ -182,6 +215,8 @@ public class ServiceDataSeeder implements CommandLineRunner {
             listing.setDescription(item.description());
             listing.setPublisher(publishers.get(item.publisherIndex()));
             listing.setStatus(item.status());
+            listing.setModerationStatus(ModerationStatus.APPROVED);
+            listing.setModeratedAt(baseTime.plus(i, ChronoUnit.HOURS));
             if (item.status() == ServiceStatus.RESERVED || item.status() == ServiceStatus.COMPLETED) {
                 listing.setClient(demoClient);
             }
@@ -206,6 +241,28 @@ public class ServiceDataSeeder implements CommandLineRunner {
                 photoRepository.delete(currentPhotos.get(0));
                 attachPhoto(existing, targetPhoto);
             }
+
+            // Met 2 annonces de démo « À la une » si aucune n'est encore boostée
+            String lowerTitle = existing.getTitle().toLowerCase(Locale.ROOT);
+            if ((lowerTitle.equals("montage de meubles et fixation murale")
+                    || lowerTitle.equals("création de site vitrine moderne"))
+                    && !existing.isFeatured()) {
+                existing.setFeaturedUntil(Instant.now().plus(7, ChronoUnit.DAYS));
+                serviceRepository.save(existing);
+            }
+
+            // Ajoute un avis 5 étoiles de démo sur le service déjà terminé
+            if (existing.getStatus() == ServiceStatus.COMPLETED
+                    && existing.getClient() != null
+                    && !reviewRepository.existsByServiceListingId(existing.getId())) {
+                reviewRepository.save(new ServiceReview(
+                        existing,
+                        existing.getClient(),
+                        existing.getPublisher(),
+                        5,
+                        "Très pédagogue, ponctuelle et séances très efficaces ! Je recommande vivement."
+                ));
+            }
         }
     }
 
@@ -217,22 +274,36 @@ public class ServiceDataSeeder implements CommandLineRunner {
         try {
             byte[] bytes = resource.getContentAsByteArray();
             photoRepository.save(new ServicePhoto("image/jpeg", fileName, bytes, listing));
-        } catch (IOException ignored) {
-            // ignore missing resource
+        } catch (IOException e) {
+            log.error("[EXCEPTION][SEED_PHOTO] Impossible de charger la photo {} pour l'annonce {}",
+                    fileName, listing.getTitle(), e);
         }
     }
 
-    private AppUser ensureUser(String username, String displayName, String email, String phone, Role role) {
-        return userRepository.findByUsernameIgnoreCase(username).orElseGet(() -> {
-            AppUser user = new AppUser(
-                    username,
-                    displayName,
-                    email,
-                    phone,
-                    passwordEncoder.encode("demo123"),
-                    role
-            );
-            return userRepository.save(user);
-        });
+    private AppUser ensureUser(String username, String displayName, String email, String phone, String country, String countryCode, Role role) {
+        AppUser existing = userRepository.findByUsernameIgnoreCase(username).orElse(null);
+        if (existing != null) {
+            boolean dirty = false;
+            if (existing.getCountry() == null || existing.getCountry().isBlank()) {
+                existing.setCountry(country);
+                dirty = true;
+            }
+            if (existing.getCountryCode() == null || existing.getCountryCode().isBlank()) {
+                existing.setCountryCode(countryCode);
+                dirty = true;
+            }
+            return dirty ? userRepository.save(existing) : existing;
+        }
+        AppUser user = new AppUser(
+                username,
+                displayName,
+                email,
+                phone,
+                passwordEncoder.encode("demo123"),
+                role
+        );
+        user.setCountry(country);
+        user.setCountryCode(countryCode);
+        return userRepository.save(user);
     }
 }

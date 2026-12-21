@@ -24,6 +24,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 @RestController
@@ -33,6 +36,56 @@ public class AuthController {
 
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^\\+?[0-9]{8,15}$");
+    private static final Pattern COUNTRY_CODE_PATTERN = Pattern.compile("^[A-Z]{2,3}$");
+
+    private static final Map<String, String> COUNTRY_TO_CODE = Map.ofEntries(
+            Map.entry("france", "FR"),
+            Map.entry("cameroun", "CM"),
+            Map.entry("côte d'ivoire", "CI"),
+            Map.entry("cote d'ivoire", "CI"),
+            Map.entry("sénégal", "SN"),
+            Map.entry("senegal", "SN"),
+            Map.entry("bénin", "BJ"),
+            Map.entry("benin", "BJ"),
+            Map.entry("togo", "TG"),
+            Map.entry("gabon", "GA"),
+            Map.entry("congo", "CG"),
+            Map.entry("rd congo", "CD"),
+            Map.entry("mali", "ML"),
+            Map.entry("burkina faso", "BF"),
+            Map.entry("niger", "NE"),
+            Map.entry("guinée", "GN"),
+            Map.entry("guinee", "GN"),
+            Map.entry("tchad", "TD"),
+            Map.entry("maroc", "MA"),
+            Map.entry("tunisie", "TN"),
+            Map.entry("algérie", "DZ"),
+            Map.entry("algerie", "DZ"),
+            Map.entry("nigeria", "NG"),
+            Map.entry("ghana", "GH"),
+            Map.entry("kenya", "KE"),
+            Map.entry("afrique du sud", "ZA"),
+            Map.entry("belgique", "BE"),
+            Map.entry("suisse", "CH"),
+            Map.entry("canada", "CA"),
+            Map.entry("royaume-uni", "GB"),
+            Map.entry("états-unis", "US"),
+            Map.entry("etats-unis", "US")
+    );
+
+    public static String resolveCountryCode(String requestedCode, String country) {
+        if (requestedCode != null && !requestedCode.isBlank()) {
+            String upper = requestedCode.trim().toUpperCase(Locale.ROOT);
+            if (!COUNTRY_CODE_PATTERN.matcher(upper).matches()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Code pays invalide (ex. FR, CM, CI, SN).");
+            }
+            return upper;
+        }
+        if (country != null && !country.isBlank()) {
+            return COUNTRY_TO_CODE.getOrDefault(country.trim().toLowerCase(Locale.ROOT), "XX");
+        }
+        return "FR";
+    }
 
     private final AppUserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -52,6 +105,8 @@ public class AuthController {
             String username,
             String email,
             String phone,
+            String country,
+            String countryCode,
             String password,
             String displayName,
             Role role
@@ -65,7 +120,11 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
-            Role role
+            String country,
+            String countryCode,
+            Role role,
+            boolean pro,
+            Instant proUntil
     ) {}
 
     public record UserProfile(
@@ -73,13 +132,19 @@ public class AuthController {
             String displayName,
             String email,
             String phone,
-            Role role
+            String country,
+            String countryCode,
+            Role role,
+            boolean pro,
+            Instant proUntil
     ) {}
 
     public record UpdateProfileRequest(
             String displayName,
             String email,
             String phone,
+            String country,
+            String countryCode,
             String currentPassword,
             String newPassword
     ) {}
@@ -91,6 +156,11 @@ public class AuthController {
         String username = req.username() == null ? "" : req.username().trim().toLowerCase();
         String email = req.email() == null ? "" : req.email().trim().toLowerCase();
         String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+        String country = (req.country() == null || req.country().isBlank()) ? "France" : req.country().trim();
+        if (country.length() > 80) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nom du pays est trop long (80 caractères max).");
+        }
+        String countryCode = resolveCountryCode(req.countryCode(), country);
         String password = req.password() == null ? "" : req.password();
         String displayName = (req.displayName() == null || req.displayName().isBlank())
                 ? username
@@ -123,11 +193,17 @@ public class AuthController {
         }
 
         AppUser user = new AppUser(username, displayName, email, phone, passwordEncoder.encode(password), requestedRole);
+        user.setCountry(country);
+        user.setCountryCode(countryCode);
         userRepository.save(user);
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
         addJwtCookie(response, token);
-        return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new AuthResponse(
+                token, user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 
     @PostMapping("/login")
@@ -146,7 +222,11 @@ public class AuthController {
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
         addJwtCookie(response, token);
-        return new AuthResponse(token, user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new AuthResponse(
+                token, user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 
     @PostMapping("/logout")
@@ -177,7 +257,11 @@ public class AuthController {
     @SecurityRequirement(name = "bearerAuth")
     public UserProfile me(Authentication authentication) {
         AppUser user = (AppUser) authentication.getPrincipal();
-        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new UserProfile(
+                user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 
     @PutMapping("/me")
@@ -193,6 +277,13 @@ public class AuthController {
                 : req.displayName().trim();
         String email = req.email() == null ? "" : req.email().trim().toLowerCase();
         String phone = req.phone() == null ? "" : req.phone().trim().replaceAll("[\\s.\\-()]", "");
+        String country = (req.country() == null || req.country().isBlank())
+                ? (user.getCountry() != null ? user.getCountry() : "France")
+                : req.country().trim();
+        if (country.length() > 80) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le nom du pays est trop long (80 caractères max).");
+        }
+        String countryCode = resolveCountryCode(req.countryCode(), country);
 
         if (!EMAIL_PATTERN.matcher(email).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Veuillez saisir une adresse email valide.");
@@ -220,8 +311,14 @@ public class AuthController {
         user.setDisplayName(displayName);
         user.setEmail(email);
         user.setPhone(phone);
+        user.setCountry(country);
+        user.setCountryCode(countryCode);
         userRepository.save(user);
 
-        return new UserProfile(user.getUsername(), user.getDisplayName(), user.getEmail(), user.getPhone(), user.getRole());
+        return new UserProfile(
+                user.getUsername(), user.getDisplayName(),
+                user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
+                user.isPro(), user.getProUntil()
+        );
     }
 }

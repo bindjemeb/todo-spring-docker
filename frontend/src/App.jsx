@@ -3,12 +3,14 @@ import { useEffect, useState } from 'react';
 const SERVICES_API = '/api/services';
 const CATEGORIES_API = '/api/categories';
 const MESSAGES_API = '/api/messages';
+const PAYMENTS_API = '/api/payments';
+const REVIEWS_API = '/api/reviews';
 const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
-const MAX_PHOTOS = 4;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PAGE_SIZE = 15;
+const ADMIN_PAYMENTS_PAGE_SIZE = 20;
 
 const STATUS_LABELS = {
   OPEN: 'Disponible',
@@ -16,11 +18,134 @@ const STATUS_LABELS = {
   COMPLETED: 'Terminé',
 };
 
+const MODERATION_LABELS = {
+  PENDING_APPROVAL: '⏳ En attente de validation (24 h)',
+  APPROVED: 'Validée',
+  REJECTED: '❌ Refusée',
+};
+
+function isApprovedListing(service) {
+  return !service?.moderationStatus || service.moderationStatus === 'APPROVED';
+}
+
+function getModerationCountdown(deadlineIso) {
+  if (!deadlineIso) return { text: 'Sous 24 h', overdue: false };
+  const diffMs = new Date(deadlineIso).getTime() - Date.now();
+  if (diffMs <= 0) {
+    return { text: '⚠️ Délai 24 h dépassé', overdue: true };
+  }
+  const totalMinutes = Math.ceil(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return {
+    text: `⏱️ ${hours}h ${String(minutes).padStart(2, '0')}m restantes`,
+    overdue: hours < 3,
+  };
+}
+
 const ROLE_LABELS = {
   ADMIN: 'Administrateur',
   PUBLISHER: "Déposeur d'annonce",
   CLIENT: 'Client',
 };
+
+const PAYMENT_TYPE_LABELS = {
+  PRO_SUBSCRIPTION: 'Compte Pro (30j)',
+  BOOST_LISTING: 'Boost À la une (7j)',
+  SERVICE_BOOKING: 'Réservation service',
+};
+
+const PAYMENT_STATUS_LABELS = {
+  PAID: 'Payé',
+  PENDING: 'En attente',
+  FAILED: 'Échoué',
+  CANCELED: 'Annulé',
+  REFUNDED: 'Remboursé',
+};
+
+const PAYMENT_PROVIDER_LABELS = {
+  STRIPE: '💳 Stripe',
+  FLUTTERWAVE: '🦋 Flutterwave',
+};
+
+const COUNTRIES = [
+  { code: 'FR', name: 'France', dial: '+33', africa: false },
+  { code: 'CM', name: 'Cameroun', dial: '+237', africa: true },
+  { code: 'CI', name: "Côte d'Ivoire", dial: '+225', africa: true },
+  { code: 'SN', name: 'Sénégal', dial: '+221', africa: true },
+  { code: 'BJ', name: 'Bénin', dial: '+229', africa: true },
+  { code: 'TG', name: 'Togo', dial: '+228', africa: true },
+  { code: 'GA', name: 'Gabon', dial: '+241', africa: true },
+  { code: 'CG', name: 'Congo', dial: '+242', africa: true },
+  { code: 'CD', name: 'RD Congo', dial: '+243', africa: true },
+  { code: 'ML', name: 'Mali', dial: '+223', africa: true },
+  { code: 'BF', name: 'Burkina Faso', dial: '+226', africa: true },
+  { code: 'NE', name: 'Niger', dial: '+227', africa: true },
+  { code: 'GN', name: 'Guinée', dial: '+224', africa: true },
+  { code: 'TD', name: 'Tchad', dial: '+235', africa: true },
+  { code: 'MA', name: 'Maroc', dial: '+212', africa: true },
+  { code: 'TN', name: 'Tunisie', dial: '+216', africa: true },
+  { code: 'DZ', name: 'Algérie', dial: '+213', africa: true },
+  { code: 'NG', name: 'Nigeria', dial: '+234', africa: true },
+  { code: 'GH', name: 'Ghana', dial: '+233', africa: true },
+  { code: 'KE', name: 'Kenya', dial: '+254', africa: true },
+  { code: 'ZA', name: 'Afrique du Sud', dial: '+27', africa: true },
+  { code: 'BE', name: 'Belgique', dial: '+32', africa: false },
+  { code: 'CH', name: 'Suisse', dial: '+41', africa: false },
+  { code: 'CA', name: 'Canada', dial: '+1', africa: false },
+  { code: 'GB', name: 'Royaume-Uni', dial: '+44', africa: false },
+  { code: 'US', name: 'États-Unis', dial: '+1', africa: false },
+  { code: 'XX', name: 'Autre', dial: '+', africa: false },
+];
+
+function findCountry(countryCode, countryName) {
+  if (countryCode) {
+    const byCode = COUNTRIES.find((c) => c.code === countryCode.toUpperCase());
+    if (byCode) return byCode;
+  }
+  if (countryName) {
+    const lower = countryName.trim().toLowerCase();
+    const byName = COUNTRIES.find((c) => c.name.toLowerCase() === lower);
+    if (byName) return byName;
+  }
+  return COUNTRIES[0];
+}
+
+function isAfricanCountry(countryName, countryCode) {
+  return findCountry(countryCode, countryName).africa;
+}
+
+function formatCountryLabel(countryName, countryCode) {
+  if (!countryName && !countryCode) return '—';
+  const entry = findCountry(countryCode, countryName);
+  const label = countryName || entry.name;
+  const code = countryCode || entry.code;
+  return code ? `${label} (${code})` : label;
+}
+
+function formatFcfaFromCents(cents) {
+  const fcfa = Math.round((Number(cents || 0) / 100) * 655.96);
+  return `${fcfa.toLocaleString('fr-FR')} FCFA`;
+}
+
+function formatCents(cents) {
+  const num = Number(cents || 0) / 100;
+  return `${num.toFixed(2).replace('.', ',')} €`;
+}
+
+function formatShortDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+function renderStarIcons(rating) {
+  const full = Math.round(Number(rating) || 0);
+  return '★'.repeat(Math.max(0, Math.min(5, full))) + '☆'.repeat(Math.max(0, 5 - Math.min(5, full)));
+}
 
 function loadStoredSession() {
   try {
@@ -55,6 +180,8 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [country, setCountry] = useState('France');
+  const [countryCode, setCountryCode] = useState('FR');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [registerRole, setRegisterRole] = useState('CLIENT');
@@ -79,6 +206,7 @@ export default function App() {
 
   // Admin users state
   const [adminUsers, setAdminUsers] = useState([]);
+  const [adminSubTab, setAdminSubTab] = useState('moderation'); // 'moderation' | 'payments' | 'users' | 'categories'
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminBusyId, setAdminBusyId] = useState(null);
 
@@ -108,6 +236,8 @@ export default function App() {
   const [profileDisplayName, setProfileDisplayName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
+  const [profileCountry, setProfileCountry] = useState('France');
+  const [profileCountryCode, setProfileCountryCode] = useState('FR');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
@@ -117,8 +247,54 @@ export default function App() {
   // Lightbox state: { urls: string[], index: number, title: string } | null
   const [lightbox, setLightbox] = useState(null);
 
+  // Monetization & Stripe / Flutterwave state
+  const [paymentConfig, setPaymentConfig] = useState({
+    stripeConfigured: false,
+    flutterwaveConfigured: false,
+    providers: ['STRIPE', 'FLUTTERWAVE'],
+    proPriceCents: 1490,
+    boostPriceCents: 390,
+    commissionPercent: 10,
+    freeMaxActiveAds: 2,
+    freeMaxPhotos: 1,
+    proMaxPhotos: 4,
+  });
+  const [paymentBanner, setPaymentBanner] = useState('');
+  const [pendingCheckout, setPendingCheckout] = useState(null);
+  const [selectedProvider, setSelectedProvider] = useState('STRIPE');
+  const [demoFlwMethod, setDemoFlwMethod] = useState('Orange Money');
+  const [demoCheckout, setDemoCheckout] = useState(null);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentActionId, setPaymentActionId] = useState(null);
+  const [myPayments, setMyPayments] = useState([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [adminRevenue, setAdminRevenue] = useState(null);
+  const [adminRevenueLoading, setAdminRevenueLoading] = useState(false);
+  const [adminPayments, setAdminPayments] = useState({
+    content: [],
+    page: 0,
+    size: ADMIN_PAYMENTS_PAGE_SIZE,
+    totalElements: 0,
+    totalPages: 1,
+  });
+  const [adminPaymentsPage, setAdminPaymentsPage] = useState(1);
+  const [adminPaymentsLoading, setAdminPaymentsLoading] = useState(false);
+  const [adminPaySearch, setAdminPaySearch] = useState('');
+  const [adminPayProviderFilter, setAdminPayProviderFilter] = useState('ALL');
+  const [adminPayStatusFilter, setAdminPayStatusFilter] = useState('ALL');
+
+  // Reviews state (/services/:id)
+  const [providerReviews, setProviderReviews] = useState(null);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+
   const userRole = session?.role || null;
   const isAdmin = userRole === 'ADMIN';
+  const isPro = Boolean(session?.pro || isAdmin);
+  const userMaxPhotos = isPro ? paymentConfig.proMaxPhotos || 4 : paymentConfig.freeMaxPhotos || 1;
   const canPublish = userRole === 'PUBLISHER' || isAdmin;
   const canBook = Boolean(session?.token);
 
@@ -174,6 +350,19 @@ export default function App() {
     setActiveTab('announcements');
     setShowForm(false);
     setAdminUsers([]);
+    setAdminRevenue(null);
+    setAdminPayments({
+      content: [],
+      page: 0,
+      size: ADMIN_PAYMENTS_PAGE_SIZE,
+      totalElements: 0,
+      totalPages: 1,
+    });
+    setAdminPaymentsPage(1);
+    setMyPayments([]);
+    setPendingCheckout(null);
+    setDemoCheckout(null);
+    setPaymentBanner('');
     setConversations([]);
     setUnreadCount(0);
     setDismissedUnreadCount(0);
@@ -200,7 +389,47 @@ export default function App() {
     return fallback;
   }
 
-  // Synchronise le rôle et le profil courant au chargement
+  async function refreshMe(tokenOverride = null) {
+    const token = tokenOverride || session?.token;
+    if (!token) return;
+    try {
+      const res = await fetch(`${AUTH_API}/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        saveSession(null);
+        return;
+      }
+      if (!res.ok) return;
+      const profile = await res.json();
+      saveSession({
+        token,
+        username: profile.username,
+        displayName: profile.displayName || profile.username,
+        email: profile.email || '',
+        phone: profile.phone || '',
+        country: profile.country || 'France',
+        countryCode: profile.countryCode || findCountry(null, profile.country).code,
+        role: profile.role,
+        pro: Boolean(profile.pro),
+        proUntil: profile.proUntil || null,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  // Charge les tarifs & limites de monétisation
+  useEffect(() => {
+    fetch(`${PAYMENTS_API}/config`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (cfg) setPaymentConfig(cfg);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Synchronise le rôle, le pays, le statut Pro et le profil courant au chargement
   useEffect(() => {
     if (!session?.token) return;
     let cancelled = false;
@@ -218,7 +447,11 @@ export default function App() {
             profile.role !== session.role ||
             profile.displayName !== session.displayName ||
             (profile.email || '') !== (session.email || '') ||
-            (profile.phone || '') !== (session.phone || '')
+            (profile.phone || '') !== (session.phone || '') ||
+            (profile.country || '') !== (session.country || '') ||
+            (profile.countryCode || '') !== (session.countryCode || '') ||
+            Boolean(profile.pro) !== Boolean(session.pro) ||
+            (profile.proUntil || null) !== (session.proUntil || null)
           ) {
             saveSession({
               token: session.token,
@@ -226,7 +459,11 @@ export default function App() {
               displayName: profile.displayName || profile.username,
               email: profile.email || '',
               phone: profile.phone || '',
+              country: profile.country || 'France',
+              countryCode: profile.countryCode || findCountry(null, profile.country).code,
               role: profile.role,
+              pro: Boolean(profile.pro),
+              proUntil: profile.proUntil || null,
             });
           }
         }
@@ -235,6 +472,80 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, [session?.token]);
+
+  // Traitement du retour Stripe ou Flutterwave (?payment=success&...)
+  useEffect(() => {
+    if (!session?.token) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get('payment');
+    const providerParam = (params.get('provider') || 'STRIPE').toUpperCase();
+    const stripeSessionId = params.get('session_id');
+    const flwTransactionId = params.get('transaction_id');
+    const flwTxRef = params.get('tx_ref');
+    const flwStatus = params.get('status');
+    if (!paymentState) return;
+
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (paymentState === 'canceled' || flwStatus === 'cancelled') {
+      setError('Paiement annulé. Aucun débit n’a été effectué.');
+      return;
+    }
+
+    if (paymentState === 'success' && providerParam === 'FLUTTERWAVE' && flwTransactionId && flwTxRef) {
+      setPaymentBusy(true);
+      fetch(
+        `${PAYMENTS_API}/confirm/flutterwave?transactionId=${encodeURIComponent(
+          flwTransactionId
+        )}&txRef=${encodeURIComponent(flwTxRef)}`,
+        {
+          method: 'POST',
+          headers: authHeaders(),
+        }
+      )
+        .then(async (res) => {
+          if (!res.ok) {
+            setError(
+              await extractErrorMessage(res, 'Impossible de confirmer le paiement Flutterwave.')
+            );
+            return;
+          }
+          const tx = await res.json();
+          setPaymentBanner(
+            `Paiement Flutterwave confirmé (${formatCents(tx.amountCents)}) : ${tx.description}`
+          );
+          refreshMe();
+          loadServices();
+          loadMyPayments();
+        })
+        .catch(() => setError('Erreur réseau lors de la confirmation du paiement Flutterwave.'))
+        .finally(() => setPaymentBusy(false));
+      return;
+    }
+
+    if (paymentState === 'success' && stripeSessionId) {
+      setPaymentBusy(true);
+      fetch(`${PAYMENTS_API}/confirm?sessionId=${encodeURIComponent(stripeSessionId)}`, {
+        method: 'POST',
+        headers: authHeaders(),
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            setError(await extractErrorMessage(res, 'Impossible de confirmer le paiement Stripe.'));
+            return;
+          }
+          const tx = await res.json();
+          setPaymentBanner(
+            `Paiement Stripe confirmé (${formatCents(tx.amountCents)}) : ${tx.description}`
+          );
+          refreshMe();
+          loadServices();
+          loadMyPayments();
+        })
+        .catch(() => setError('Erreur réseau lors de la confirmation du paiement Stripe.'))
+        .finally(() => setPaymentBusy(false));
+    }
   }, [session?.token]);
 
   async function loadCategories() {
@@ -269,11 +580,543 @@ export default function App() {
       }
       const data = await res.json();
       setDetailService(data);
+      if (data?.publisherUsername) {
+        loadProviderReviews(data.publisherUsername);
+      }
     } catch {
       setDetailError("Impossible de contacter l'API Spring Boot.");
     } finally {
       setDetailLoading(false);
     }
+  }
+
+  async function loadProviderReviews(providerUsername) {
+    if (!providerUsername) return;
+    try {
+      setReviewsLoading(true);
+      const res = await fetch(`${REVIEWS_API}/provider/${encodeURIComponent(providerUsername)}`);
+      if (res.ok) {
+        setProviderReviews(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setReviewsLoading(false);
+    }
+  }
+
+  async function handleSubmitReview(e) {
+    e.preventDefault();
+    if (!session?.token || !detailService) return;
+    try {
+      setReviewSubmitting(true);
+      setReviewError('');
+      const res = await fetch(`${REVIEWS_API}/service/${detailService.id}`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }),
+      });
+      if (!res.ok) {
+        setReviewError(await extractErrorMessage(res, "Impossible d'enregistrer votre avis."));
+        return;
+      }
+      setReviewComment('');
+      setReviewRating(5);
+      setPaymentBanner('Merci ! Votre avis a bien été publié.');
+      loadServiceDetail(detailService.id);
+      loadServices();
+    } catch {
+      setReviewError("Erreur réseau lors de l'envoi de votre avis.");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  }
+
+  async function loadMyPayments() {
+    if (!session?.token) return;
+    try {
+      setPaymentsLoading(true);
+      const res = await fetch(`${PAYMENTS_API}/my-history`, { headers: authHeaders() });
+      if (res.ok) {
+        setMyPayments(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setPaymentsLoading(false);
+    }
+  }
+
+  async function loadAdminRevenue() {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminRevenueLoading(true);
+      const res = await fetch(`${PAYMENTS_API}/admin/revenue`, { headers: authHeaders() });
+      if (res.ok) {
+        setAdminRevenue(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAdminRevenueLoading(false);
+    }
+  }
+
+  async function loadAdminPayments(
+    pageNum = adminPaymentsPage,
+    searchText = adminPaySearch,
+    providerVal = adminPayProviderFilter,
+    statusVal = adminPayStatusFilter
+  ) {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminPaymentsLoading(true);
+      const params = new URLSearchParams();
+      params.set('page', String(Math.max(0, pageNum - 1)));
+      params.set('size', String(ADMIN_PAYMENTS_PAGE_SIZE));
+      if (searchText && searchText.trim()) params.set('search', searchText.trim());
+      if (providerVal && providerVal !== 'ALL') params.set('provider', providerVal);
+      if (statusVal && statusVal !== 'ALL') params.set('status', statusVal);
+
+      const res = await fetch(`${PAYMENTS_API}/admin/transactions?${params.toString()}`, {
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setAdminPayments(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAdminPaymentsLoading(false);
+    }
+  }
+
+  function openPaymentPicker(endpoint, title, amountCents, isBooking = false) {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    setSelectedProvider(
+      isAfricanCountry(session?.country, session?.countryCode) ? 'FLUTTERWAVE' : 'STRIPE'
+    );
+    setDemoCheckout(null);
+    setPendingCheckout({ endpoint, title, amountCents, isBooking });
+  }
+
+  async function startCheckout(endpoint, provider = 'STRIPE') {
+    if (!session?.token) {
+      navigate('login');
+      return;
+    }
+    try {
+      setPaymentBusy(true);
+      setError('');
+      const sep = endpoint.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${PAYMENTS_API}/${endpoint}${sep}provider=${encodeURIComponent(provider)}`,
+        {
+          method: 'POST',
+          headers: authHeaders(),
+        }
+      );
+      if (res.status === 401) {
+        saveSession(null);
+        navigate('login');
+        return;
+      }
+      if (!res.ok) {
+        setPendingCheckout(null);
+        setError(await extractErrorMessage(res, 'Impossible de démarrer le paiement.'));
+        return;
+      }
+      const checkout = await res.json();
+      setPendingCheckout(null);
+      if (!checkout.demoMode && checkout.checkoutUrl) {
+        window.location.href = checkout.checkoutUrl;
+        return;
+      }
+      setDemoCheckout(checkout);
+    } catch {
+      setPendingCheckout(null);
+      setError('Erreur réseau lors de la création de la session de paiement.');
+    } finally {
+      setPaymentBusy(false);
+    }
+  }
+
+  async function handleConfirmDemoPayment() {
+    if (!demoCheckout || !session?.token) return;
+    try {
+      setPaymentBusy(true);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/demo-confirm/${demoCheckout.transactionId}`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de confirmer le paiement.'));
+        return;
+      }
+      const tx = await res.json();
+      setDemoCheckout(null);
+      const provLabel = tx.provider === 'FLUTTERWAVE' ? 'Flutterwave' : 'Stripe';
+      setPaymentBanner(
+        `Paiement ${provLabel} validé (${formatCents(tx.amountCents)}) : ${tx.description}`
+      );
+      await refreshMe();
+      loadServices();
+      if (detailService?.id) {
+        loadServiceDetail(detailService.id);
+      }
+      if (activeTab === 'payments') {
+        loadMyPayments();
+      }
+      if (activeTab === 'admin' && isAdmin) {
+        loadAdminUsers();
+        loadAdminRevenue();
+        loadAdminPayments();
+      }
+    } catch {
+      setError('Erreur réseau lors de la confirmation du paiement.');
+    } finally {
+      setPaymentBusy(false);
+    }
+  }
+
+  async function dismissDemoCheckout() {
+    if (!demoCheckout) return;
+    const txId = demoCheckout.transactionId;
+    setDemoCheckout(null);
+    if (session?.token && txId) {
+      fetch(`${PAYMENTS_API}/${txId}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+      })
+        .then(() => {
+          if (activeTab === 'payments') loadMyPayments();
+          if (activeTab === 'admin' && isAdmin) loadAdminPayments();
+        })
+        .catch(() => {});
+    }
+  }
+
+  async function handleCancelPayment(txId) {
+    if (!session?.token) return;
+    try {
+      setPaymentActionId(txId);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/${txId}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'annuler ce paiement."));
+        return;
+      }
+      setPaymentBanner(`Paiement #${txId} annulé.`);
+      if (activeTab === 'payments') loadMyPayments();
+      if (activeTab === 'admin' && isAdmin) {
+        loadAdminPayments();
+        loadAdminRevenue();
+      }
+    } catch {
+      setError("Erreur réseau lors de l'annulation du paiement.");
+    } finally {
+      setPaymentActionId(null);
+    }
+  }
+
+  async function handleRefundPayment(tx) {
+    if (!session?.token || !isAdmin) return;
+    const effectText =
+      tx.type === 'SERVICE_BOOKING'
+        ? "la réservation sera libérée si le service n'est pas encore terminé"
+        : tx.type === 'BOOST_LISTING'
+        ? 'le boost « À la une » sera retiré de l’annonce'
+        : 'le statut Compte Pro sera révoqué pour cet utilisateur';
+    const confirmed = window.confirm(
+      `Confirmer le remboursement du paiement #${tx.id} (${formatCents(tx.amountCents)}) ?\n\nConséquence : ${effectText}.`
+    );
+    if (!confirmed) return;
+
+    try {
+      setPaymentActionId(tx.id);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/admin/${tx.id}/refund`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          reason: `Remboursé par l'administrateur (@${session.username})`,
+        }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de rembourser ce paiement.'));
+        return;
+      }
+      setPaymentBanner(
+        `Paiement #${tx.id} (${formatCents(tx.amountCents)}) remboursé avec succès.`
+      );
+      await refreshMe();
+      loadServices();
+      loadAdminUsers();
+      loadAdminRevenue();
+      loadAdminPayments();
+      if (activeTab === 'payments') loadMyPayments();
+    } catch {
+      setError('Erreur réseau lors du remboursement du paiement.');
+    } finally {
+      setPaymentActionId(null);
+    }
+  }
+
+  function renderDemoCheckoutModal() {
+    // Étape 1 : Choix du partenaire de paiement (Stripe ou Flutterwave)
+    if (pendingCheckout && !demoCheckout) {
+      const africaUser = isAfricanCountry(session?.country, session?.countryCode);
+      const showFcfa = africaUser || selectedProvider === 'FLUTTERWAVE';
+      const estimatedFeeCents = pendingCheckout.isBooking
+        ? Math.max(50, Math.round(pendingCheckout.amountCents * ((paymentConfig.commissionPercent || 10) / 100)))
+        : null;
+
+      return (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!paymentBusy) setPendingCheckout(null);
+          }}
+        >
+          <div className="stripe-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="stripe-modal-head">
+              <div>
+                <span className="stripe-pill">Paiement sécurisé</span>
+                <h3>Choisir votre moyen de paiement</h3>
+              </div>
+              <button
+                type="button"
+                className="stripe-modal-close"
+                disabled={paymentBusy}
+                onClick={() => setPendingCheckout(null)}
+                aria-label="Fermer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="stripe-summary">
+              <p className="stripe-desc">{pendingCheckout.title}</p>
+              <div className="stripe-amount-row">
+                <span>Montant à régler</span>
+                <div className="amount-stack">
+                  <strong>{formatCents(pendingCheckout.amountCents)}</strong>
+                  {showFcfa && (
+                    <small className="fcfa-hint">
+                      ≈ {formatFcfaFromCents(pendingCheckout.amountCents)}
+                    </small>
+                  )}
+                </div>
+              </div>
+              {pendingCheckout.isBooking && (
+                <div className="stripe-fee-note">
+                  Inclut {paymentConfig.commissionPercent}% de frais de plateforme (
+                  {formatCents(estimatedFeeCents)}) — protection de la réservation incluse.
+                </div>
+              )}
+            </div>
+
+            <div className="provider-picker">
+              <button
+                type="button"
+                className={`provider-option ${selectedProvider === 'STRIPE' ? 'selected' : ''}`}
+                disabled={paymentBusy}
+                onClick={() => setSelectedProvider('STRIPE')}
+              >
+                <div className="provider-option-top">
+                  <strong>💳 Stripe</strong>
+                  <div className="provider-badges">
+                    {!africaUser && <span className="recommended-pill">Recommandé</span>}
+                    <span className="mode-pill">
+                      {paymentConfig.stripeConfigured ? 'Live' : 'Démo'}
+                    </span>
+                  </div>
+                </div>
+                <small>Carte bancaire (Visa, Mastercard, Apple Pay) · Idéal Europe / EUR</small>
+              </button>
+
+              <button
+                type="button"
+                className={`provider-option flw ${
+                  selectedProvider === 'FLUTTERWAVE' ? 'selected' : ''
+                }`}
+                disabled={paymentBusy}
+                onClick={() => setSelectedProvider('FLUTTERWAVE')}
+              >
+                <div className="provider-option-top">
+                  <strong>🦋 Flutterwave</strong>
+                  <div className="provider-badges">
+                    {africaUser && (
+                      <span className="recommended-pill flw">
+                        Recommandé ({formatCountryLabel(session?.country, session?.countryCode)})
+                      </span>
+                    )}
+                    <span className="mode-pill">
+                      {paymentConfig.flutterwaveConfigured ? 'Live' : 'Démo'}
+                    </span>
+                  </div>
+                </div>
+                <small>
+                  Mobile Money (Orange Money, MTN MoMo, Wave, M-Pesa) &amp; Cartes Afrique / Int.
+                </small>
+              </button>
+            </div>
+
+            <div className="stripe-modal-actions">
+              <button
+                type="button"
+                className="logout-btn"
+                disabled={paymentBusy}
+                onClick={() => setPendingCheckout(null)}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className={selectedProvider === 'FLUTTERWAVE' ? 'flw-pay-btn' : 'stripe-pay-btn'}
+                disabled={paymentBusy}
+                onClick={() => startCheckout(pendingCheckout.endpoint, selectedProvider)}
+              >
+                {paymentBusy
+                  ? 'Préparation...'
+                  : selectedProvider === 'FLUTTERWAVE'
+                  ? `🦋 Continuer avec Flutterwave`
+                  : `💳 Continuer avec Stripe`}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Étape 2 : Confirmation en mode Démo local (Stripe ou Flutterwave)
+    if (!demoCheckout) return null;
+    const isBooking = demoCheckout.type === 'SERVICE_BOOKING';
+    const isFlw = demoCheckout.provider === 'FLUTTERWAVE';
+
+    return (
+      <div
+        className="modal-backdrop"
+        onClick={() => {
+          if (!paymentBusy) dismissDemoCheckout();
+        }}
+      >
+        <div className="stripe-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="stripe-modal-head">
+            <div>
+              <span className={`stripe-pill ${isFlw ? 'flw-pill' : ''}`}>
+                {isFlw ? '🦋 Flutterwave · Mode Démo local' : '💳 Stripe Checkout · Mode Démo local'}
+              </span>
+              <h3>Confirmer le paiement</h3>
+            </div>
+            <button
+              type="button"
+              className="stripe-modal-close"
+              disabled={paymentBusy}
+              onClick={dismissDemoCheckout}
+              aria-label="Fermer"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="stripe-summary">
+            <p className="stripe-desc">{demoCheckout.description}</p>
+            <div className="stripe-amount-row">
+              <span>Montant total</span>
+              <div className="amount-stack">
+                <strong>{formatCents(demoCheckout.amountCents)}</strong>
+                {isFlw && (
+                  <small className="fcfa-hint">
+                    ≈ {formatFcfaFromCents(demoCheckout.amountCents)}
+                  </small>
+                )}
+              </div>
+            </div>
+            {isBooking && (
+              <div className="stripe-fee-note">
+                Inclut {paymentConfig.commissionPercent}% de frais de plateforme (
+                {formatCents(demoCheckout.platformFeeCents)}) — protection de la réservation incluse.
+              </div>
+            )}
+          </div>
+
+          {isFlw ? (
+            <div className="stripe-demo-card flw-demo-box">
+              <div className="stripe-demo-card-row">
+                <span>Canal Flutterwave ({session?.country || 'Afrique'})</span>
+                <select
+                  className="flw-method-select"
+                  value={demoFlwMethod}
+                  onChange={(e) => setDemoFlwMethod(e.target.value)}
+                  disabled={paymentBusy}
+                >
+                  <option value="Orange Money">Orange Money</option>
+                  <option value="MTN Mobile Money">MTN Mobile Money</option>
+                  <option value="Wave">Wave</option>
+                  <option value="M-Pesa">M-Pesa</option>
+                  <option value="Carte Visa / Mastercard">Carte Visa / Mastercard</option>
+                </select>
+              </div>
+              <div className="stripe-demo-card-row">
+                <span>Numéro / Compte</span>
+                <code>{session?.phone || '+237 6XX XX XX XX'}</code>
+              </div>
+              <small>
+                Mode démo actif car <code>FLUTTERWAVE_SECRET_KEY</code> n&apos;est pas configurée.
+                Ajoutez votre clé Flutterwave dans <code>docker-compose.yml</code> pour activer le
+                vrai paiement Flutterwave.
+              </small>
+            </div>
+          ) : (
+            <div className="stripe-demo-card">
+              <div className="stripe-demo-card-row">
+                <span>Carte de test Stripe</span>
+                <code>4242 •••• •••• 4242</code>
+              </div>
+              <small>
+                Mode démo actif car <code>STRIPE_SECRET_KEY</code> n&apos;est pas configurée.
+                Ajoutez votre clé Stripe dans <code>docker-compose.yml</code> pour basculer sur le
+                vrai Stripe Checkout.
+              </small>
+            </div>
+          )}
+
+          <div className="stripe-modal-actions">
+            <button
+              type="button"
+              className="logout-btn"
+              disabled={paymentBusy}
+              onClick={dismissDemoCheckout}
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              className={isFlw ? 'flw-pay-btn' : 'stripe-pay-btn'}
+              disabled={paymentBusy}
+              onClick={handleConfirmDemoPayment}
+            >
+              {paymentBusy
+                ? 'Validation en cours...'
+                : isFlw
+                ? `🦋 Payer via ${demoFlwMethod} (${formatCents(demoCheckout.amountCents)})`
+                : `💳 Payer ${formatCents(demoCheckout.amountCents)}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   useEffect(() => {
@@ -565,10 +1408,36 @@ export default function App() {
   }, [route, activeTab, activeConv, session?.token]);
 
   useEffect(() => {
+    if (route === 'services' && activeTab === 'payments' && session?.token) {
+      loadMyPayments();
+    }
+  }, [route, activeTab, session?.token]);
+
+  useEffect(() => {
     if (route === 'services' && activeTab === 'admin' && isAdmin) {
       loadAdminUsers();
+      loadAdminRevenue();
     }
   }, [route, activeTab, isAdmin]);
+
+  useEffect(() => {
+    if (route === 'services' && activeTab === 'admin' && isAdmin) {
+      loadAdminPayments(
+        adminPaymentsPage,
+        adminPaySearch,
+        adminPayProviderFilter,
+        adminPayStatusFilter
+      );
+    }
+  }, [
+    route,
+    activeTab,
+    isAdmin,
+    adminPaymentsPage,
+    adminPaySearch,
+    adminPayProviderFilter,
+    adminPayStatusFilter,
+  ]);
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
@@ -582,6 +1451,8 @@ export default function App() {
           username: username.trim(),
           email: email.trim(),
           phone: phone.trim(),
+          country: country.trim() || 'France',
+          countryCode: countryCode || findCountry(null, country).code,
           displayName: displayName.trim(),
           password,
           role: registerRole,
@@ -614,11 +1485,17 @@ export default function App() {
         displayName: data.displayName || data.username,
         email: data.email || '',
         phone: data.phone || '',
+        country: data.country || 'France',
+        countryCode: data.countryCode || findCountry(null, data.country).code,
         role: nextRole,
+        pro: Boolean(data.pro),
+        proUntil: data.proUntil || null,
       });
       setUsername('');
       setEmail('');
       setPhone('');
+      setCountry('France');
+      setCountryCode('FR');
       setDisplayName('');
       setPassword('');
       setActiveTab(defaultTabForRole(nextRole));
@@ -642,9 +1519,13 @@ export default function App() {
     if (incoming.length === 0) return;
 
     setPhotoError('');
-    const remaining = MAX_PHOTOS - selectedPhotos.length;
+    const remaining = userMaxPhotos - selectedPhotos.length;
     if (remaining <= 0) {
-      setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+      setPhotoError(
+        isPro
+          ? `Maximum ${userMaxPhotos} photos par annonce.`
+          : `Compte Gratuit limité à ${userMaxPhotos} photo par annonce. Passez Pro pour ajouter jusqu'à ${paymentConfig.proMaxPhotos || 4} photos.`
+      );
       return;
     }
 
@@ -659,7 +1540,11 @@ export default function App() {
         continue;
       }
       if (accepted.length >= remaining) {
-        setPhotoError(`Maximum ${MAX_PHOTOS} photos par annonce.`);
+        setPhotoError(
+          isPro
+            ? `Maximum ${userMaxPhotos} photos par annonce.`
+            : `Limite de ${userMaxPhotos} photo atteinte (Compte Gratuit). Passez Pro pour ${paymentConfig.proMaxPhotos || 4} photos.`
+        );
         break;
       }
       accepted.push({ file, previewUrl: URL.createObjectURL(file) });
@@ -738,6 +1623,11 @@ export default function App() {
       }
 
       setServices((prev) => [created, ...prev]);
+      if (created.moderationStatus === 'PENDING_APPROVAL') {
+        setPaymentBanner(
+          'Annonce enregistrée ! Elle sera validée par un administrateur sous 24 h avant d’être visible dans le catalogue public.'
+        );
+      }
       setTitle('');
       setPrice('');
       setLocation('');
@@ -855,6 +1745,84 @@ export default function App() {
     }
   }
 
+  async function handleApproveService(id) {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setActionId(id);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${id}/approve`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de valider l'annonce."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      if (detailService?.id === id) setDetailService(updated);
+      setPaymentBanner(`Annonce #${id} validée et publiée dans le catalogue public.`);
+    } catch {
+      setError("Erreur réseau lors de la validation de l'annonce.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleRejectService(service) {
+    if (!session?.token || !isAdmin) return;
+    const reason = window.prompt(
+      `Motif du refus pour « ${service.title} » (optionnel) :`,
+      'Merci de compléter la description ou les photos pour respecter nos règles de publication.'
+    );
+    if (reason === null) return;
+    try {
+      setActionId(service.id);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${service.id}/reject`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de refuser l'annonce."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === service.id ? updated : s)));
+      if (detailService?.id === service.id) setDetailService(updated);
+      setPaymentBanner(`Annonce #${service.id} refusée.`);
+    } catch {
+      setError("Erreur réseau lors du refus de l'annonce.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function handleResubmitService(id) {
+    if (!session?.token) return;
+    try {
+      setActionId(id);
+      setError('');
+      const res = await fetch(`${SERVICES_API}/${id}/resubmit`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de re-soumettre l'annonce."));
+        return;
+      }
+      const updated = await res.json();
+      setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      if (detailService?.id === id) setDetailService(updated);
+      setPaymentBanner(`Annonce #${id} re-soumise à validation administrateur (sous 24 h).`);
+    } catch {
+      setError("Erreur réseau lors de la re-soumission de l'annonce.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
   async function handleAddCategory(e) {
     e.preventDefault();
     const trimmed = newCategoryName.trim();
@@ -962,10 +1930,21 @@ export default function App() {
       setProfileDisplayName(session.displayName || '');
       setProfileEmail(session.email || '');
       setProfilePhone(session.phone || '');
+      const resolved = findCountry(session.countryCode, session.country);
+      setProfileCountry(session.country || resolved.name);
+      setProfileCountryCode(session.countryCode || resolved.code);
       setCurrentPassword('');
       setNewPassword('');
     }
-  }, [route, session?.displayName, session?.email, session?.phone, session?.token]);
+  }, [
+    route,
+    session?.displayName,
+    session?.email,
+    session?.phone,
+    session?.country,
+    session?.countryCode,
+    session?.token,
+  ]);
 
   async function handleUpdateProfile(e) {
     e.preventDefault();
@@ -982,6 +1961,8 @@ export default function App() {
         displayName: profileDisplayName.trim(),
         email: profileEmail.trim(),
         phone: profilePhone.trim(),
+        country: profileCountry.trim() || 'France',
+        countryCode: profileCountryCode || findCountry(null, profileCountry).code,
         currentPassword: currentPassword || null,
         newPassword: newPassword || null,
       };
@@ -1009,7 +1990,11 @@ export default function App() {
         displayName: updated.displayName || updated.username,
         email: updated.email || '',
         phone: updated.phone || '',
+        country: updated.country || 'France',
+        countryCode: updated.countryCode || findCountry(null, updated.country).code,
         role: updated.role || session.role,
+        pro: Boolean(updated.pro),
+        proUntil: updated.proUntil || null,
       });
       setCurrentPassword('');
       setNewPassword('');
@@ -1081,7 +2066,8 @@ export default function App() {
   // 1. Page de présentation & Catalogue public (Accueil)
   if (route === 'home') {
     const homeQuery = search.trim().toLowerCase();
-    const filteredHomeServices = services.filter((s) => {
+    const approvedHomeServices = services.filter((s) => isApprovedListing(s));
+    const filteredHomeServices = approvedHomeServices.filter((s) => {
       if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
       if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
       if (homeQuery) {
@@ -1107,14 +2093,40 @@ export default function App() {
           </a>
           <div className="nav-links">
             {isAdmin && (
-              <a
-                href="/swagger-ui.html"
-                className="nav-link"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Swagger API ↗
-              </a>
+              <>
+                <a
+                  href="/swagger-ui.html"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Swagger API ↗
+                </a>
+                <a
+                  href="http://localhost:3001/d/services-hub-logs"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Grafana Logs ↗
+                </a>
+                <a
+                  href="http://localhost:3001/d/services-hub-metrics"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Métriques ↗
+                </a>
+                <a
+                  href="http://localhost:9090"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Prometheus ↗
+                </a>
+              </>
             )}
             {session?.token ? (
               <>
@@ -1195,7 +2207,7 @@ export default function App() {
 
         <section className="home-listings">
           <div className="home-listings-head">
-            <h2>Catalogue des annonces ({filteredHomeServices.length} / {services.length})</h2>
+            <h2>Catalogue des annonces ({filteredHomeServices.length} / {approvedHomeServices.length})</h2>
             {session?.token && (
               <a
                 href="/services"
@@ -1231,6 +2243,19 @@ export default function App() {
             </select>
           </div>
 
+          {paymentBanner && (
+            <div className="success-alert payment-banner">
+              <span>🎉 {paymentBanner}</span>
+              <button
+                type="button"
+                className="banner-close-btn"
+                onClick={() => setPaymentBanner('')}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="alert">
               <span>{error}</span>
@@ -1251,11 +2276,15 @@ export default function App() {
               <div className="home-listings-grid">
                 {paginatedHomeServices.map((service) => {
                 const isPub = session?.username && service.publisherUsername === session.username;
-                const busy = actionId === service.id;
+                const busy = actionId === service.id || paymentBusy;
                 const photos = service.photoUrls || [];
                 const extraCount = photos.length - 1;
+                const hasPrice = service.price !== null && service.price !== undefined && Number(service.price) > 0;
                 return (
-                  <article key={service.id} className="home-listing-card">
+                  <article
+                    key={service.id}
+                    className={`home-listing-card ${service.featured ? 'featured-card' : ''}`}
+                  >
                     {photos.length > 0 && (
                       <div
                         className="home-listing-thumb"
@@ -1274,9 +2303,26 @@ export default function App() {
                     )}
                     <div className="home-listing-body">
                       <div className="home-listing-top">
-                        <span className={`status-badge status-${service.status.toLowerCase()}`}>
-                          {STATUS_LABELS[service.status] || service.status}
-                        </span>
+                        <div className="badge-cluster">
+                          {service.featured && <span className="featured-badge">⭐ À la une</span>}
+                          {service.moderationStatus === 'PENDING_APPROVAL' && (
+                            <span className="mod-badge mod-pending">
+                              ⏳ Validation Admin (
+                              {getModerationCountdown(service.moderationDeadline).text})
+                            </span>
+                          )}
+                          {service.moderationStatus === 'REJECTED' && (
+                            <span
+                              className="mod-badge mod-rejected"
+                              title={service.moderationNote || ''}
+                            >
+                              ❌ Refusée
+                            </span>
+                          )}
+                          <span className={`status-badge status-${service.status.toLowerCase()}`}>
+                            {STATUS_LABELS[service.status] || service.status}
+                          </span>
+                        </div>
                         <span className="home-listing-price">
                           {service.price !== null && service.price !== undefined
                             ? `${Number(service.price).toFixed(2).replace(/\.00$/, '')} €`
@@ -1305,6 +2351,12 @@ export default function App() {
                       <div className="home-listing-footer">
                         <span className="home-listing-pub">
                           Par <strong>{service.publisherDisplayName}</strong>
+                          {service.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                          {service.providerRating != null && (
+                            <span className="rating-pill" title="Note moyenne du prestataire">
+                              ★ {Number(service.providerRating).toFixed(1)} ({service.providerReviewCount})
+                            </span>
+                          )}
                           {isPub && <span className="me-pill">Vous</span>}
                         </span>
                         <div className="home-listing-actions">
@@ -1329,14 +2381,32 @@ export default function App() {
                             </button>
                           )}
                           {session?.token && service.status === 'OPEN' && !isPub && canBook && (
-                            <button
-                              type="button"
-                              className="book-btn"
-                              disabled={busy}
-                              onClick={() => handleServiceAction(service.id, 'book')}
-                            >
-                              {busy ? '...' : 'Réserver'}
-                            </button>
+                            hasPrice ? (
+                              <button
+                                type="button"
+                                className="stripe-inline-btn"
+                                disabled={busy}
+                                onClick={() =>
+                                  openPaymentPicker(
+                                    `checkout/booking/${service.id}`,
+                                    `Réservation service : ${service.title}`,
+                                    Math.round(Number(service.price) * 100),
+                                    true
+                                  )
+                                }
+                              >
+                                {busy ? '...' : '💳 Payer & Réserver'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="book-btn"
+                                disabled={busy}
+                                onClick={() => handleServiceAction(service.id, 'book')}
+                              >
+                                {busy ? '...' : 'Réserver'}
+                              </button>
+                            )
                           )}
                           {session?.token && isAdmin && (
                             <button
@@ -1383,6 +2453,7 @@ export default function App() {
         </div>
 
         {renderMessageNotificationToast()}
+        {renderDemoCheckoutModal()}
 
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
@@ -1501,6 +2572,19 @@ export default function App() {
             </div>
           </div>
 
+          {paymentBanner && (
+            <div className="success-alert payment-banner">
+              <span>🎉 {paymentBanner}</span>
+              <button
+                type="button"
+                className="banner-close-btn"
+                onClick={() => setPaymentBanner('')}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {error && <div className="alert">{error}</div>}
 
           {detailLoading ? (
@@ -1543,6 +2627,14 @@ export default function App() {
 
               <div className="detail-header-row">
                 <div className="service-meta">
+                  {detailService.featured && (
+                    <span className="featured-badge">
+                      ⭐ À la une
+                      {detailService.featuredUntil
+                        ? ` jusqu'au ${formatShortDate(detailService.featuredUntil)}`
+                        : ''}
+                    </span>
+                  )}
                   <span className={`status-badge status-${detailService.status.toLowerCase()}`}>
                     {STATUS_LABELS[detailService.status] || detailService.status}
                   </span>
@@ -1560,6 +2652,72 @@ export default function App() {
 
               <h1 className="detail-title">{detailService.title}</h1>
 
+              {detailService.moderationStatus === 'PENDING_APPROVAL' && (
+                <div className="moderation-banner pending">
+                  <div>
+                    <strong>⏳ Annonce en attente de validation par un administrateur (sous 24 h)</strong>
+                    <span>
+                      Elle apparaîtra dans le catalogue public dès validation.{' '}
+                      {getModerationCountdown(detailService.moderationDeadline).text}
+                    </span>
+                  </div>
+                  {isAdmin && (
+                    <div className="moderation-actions">
+                      <button
+                        type="button"
+                        className="approve-btn"
+                        disabled={busy}
+                        onClick={() => handleApproveService(detailService.id)}
+                      >
+                        ✅ Valider &amp; Publier
+                      </button>
+                      <button
+                        type="button"
+                        className="reject-btn"
+                        disabled={busy}
+                        onClick={() => handleRejectService(detailService)}
+                      >
+                        ❌ Refuser
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailService.moderationStatus === 'REJECTED' && (
+                <div className="moderation-banner rejected">
+                  <div>
+                    <strong>❌ Annonce refusée par l&apos;administrateur</strong>
+                    <span>
+                      {detailService.moderationNote ||
+                        "Cette annonce n'a pas été publiée dans le catalogue public."}
+                    </span>
+                  </div>
+                  <div className="moderation-actions">
+                    {(isPub || isAdmin) && (
+                      <button
+                        type="button"
+                        className="resubmit-btn"
+                        disabled={busy}
+                        onClick={() => handleResubmitService(detailService.id)}
+                      >
+                        ↻ Re-soumettre (24 h)
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="approve-btn"
+                        disabled={busy}
+                        onClick={() => handleApproveService(detailService.id)}
+                      >
+                        ✅ Valider quand même
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {detailService.description ? (
                 <p className="detail-description">{detailService.description}</p>
               ) : (
@@ -1571,6 +2729,13 @@ export default function App() {
                   <span>Déposeur d&apos;annonce</span>
                   <strong>
                     {detailService.publisherDisplayName} (@{detailService.publisherUsername})
+                    {detailService.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                    {detailService.providerRating != null && (
+                      <span className="rating-pill">
+                        ★ {Number(detailService.providerRating).toFixed(1)} (
+                        {detailService.providerReviewCount} avis)
+                      </span>
+                    )}
                     {isPub && <span className="me-pill">Vous</span>}
                   </strong>
                 </div>
@@ -1603,20 +2768,68 @@ export default function App() {
                     <button
                       type="button"
                       className="contact-btn"
-                      disabled={busy}
+                      disabled={busy || paymentBusy}
                       onClick={() => openMessagingForService(detailService)}
                     >
                       💬 Contacter le producteur
                     </button>
                   )}
-                  {detailService.status === 'OPEN' && !isPub && canBook && (
+                  {isApprovedListing(detailService) && detailService.status === 'OPEN' && !isPub && canBook && (
+                    <>
+                      {detailService.price !== null &&
+                        detailService.price !== undefined &&
+                        Number(detailService.price) > 0 && (
+                          <button
+                            type="button"
+                            className="stripe-inline-btn"
+                            disabled={busy || paymentBusy}
+                            onClick={() =>
+                              openPaymentPicker(
+                                `checkout/booking/${detailService.id}`,
+                                `Réservation service : ${detailService.title}`,
+                                Math.round(Number(detailService.price) * 100),
+                                true
+                              )
+                            }
+                          >
+                            {paymentBusy
+                              ? 'Préparation...'
+                              : `💳 Payer & Réserver (${Number(detailService.price)
+                                  .toFixed(2)
+                                  .replace(/\.00$/, '')} €)`}
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className="book-btn"
+                        disabled={busy || paymentBusy}
+                        onClick={() => handleServiceAction(detailService.id, 'book')}
+                      >
+                        {busy
+                          ? 'Réservation...'
+                          : detailService.price > 0
+                          ? 'Réserver (paiement sur place)'
+                          : 'Réserver ce service'}
+                      </button>
+                    </>
+                  )}
+                  {isApprovedListing(detailService) && detailService.status === 'OPEN' && (isPub || isAdmin) && (
                     <button
                       type="button"
-                      className="book-btn"
-                      disabled={busy}
-                      onClick={() => handleServiceAction(detailService.id, 'book')}
+                      className="boost-btn"
+                      disabled={busy || paymentBusy}
+                      onClick={() =>
+                        openPaymentPicker(
+                          `checkout/boost/${detailService.id}`,
+                          `Boost « À la une » 7 jours — ${detailService.title}`,
+                          paymentConfig.boostPriceCents || 390,
+                          false
+                        )
+                      }
                     >
-                      {busy ? 'Réservation...' : 'Réserver ce service'}
+                      {detailService.featured
+                        ? `⭐ Prolonger « À la une » (+7j · ${formatCents(paymentConfig.boostPriceCents)})`
+                        : `🚀 Booster « À la une » (${formatCents(paymentConfig.boostPriceCents)} / 7j)`}
                     </button>
                   )}
                   {detailService.status === 'RESERVED' && (isPub || isCli || isAdmin) && (
@@ -1651,11 +2864,97 @@ export default function App() {
                   )}
                 </div>
               )}
+
+              {/* Section Avis & Notes sur le prestataire */}
+              <section className="reviews-section">
+                <div className="reviews-head">
+                  <h2>⭐ Avis sur {detailService.publisherDisplayName}</h2>
+                  {providerReviews && providerReviews.reviewCount > 0 ? (
+                    <div className="reviews-avg-badge">
+                      <span className="stars-gold">
+                        {renderStarIcons(providerReviews.averageRating)}
+                      </span>
+                      <strong>{Number(providerReviews.averageRating).toFixed(1)}/5</strong>
+                      <span>({providerReviews.reviewCount} avis)</span>
+                    </div>
+                  ) : (
+                    <span className="reviews-muted">Aucun avis pour le moment</span>
+                  )}
+                </div>
+
+                {session?.token &&
+                  detailService.status === 'COMPLETED' &&
+                  !detailService.hasReview &&
+                  (isCli || isAdmin) && (
+                    <form className="review-form" onSubmit={handleSubmitReview}>
+                      <h3>Laisser un avis sur cette prestation</h3>
+                      {reviewError && <div className="alert">{reviewError}</div>}
+                      <div className="star-picker" role="radiogroup" aria-label="Note sur 5 étoiles">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            type="button"
+                            key={star}
+                            className={`star-pick-btn ${star <= reviewRating ? 'active' : ''}`}
+                            onClick={() => setReviewRating(star)}
+                            disabled={reviewSubmitting}
+                          >
+                            ★
+                          </button>
+                        ))}
+                        <span className="star-pick-label">{reviewRating} / 5</span>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={reviewComment}
+                        onChange={(e) => setReviewComment(e.target.value)}
+                        placeholder="Partagez votre expérience avec ce prestataire (ponctualité, qualité du travail...)"
+                        maxLength={1000}
+                        disabled={reviewSubmitting}
+                      />
+                      <button
+                        type="submit"
+                        className="primary-btn"
+                        disabled={reviewSubmitting}
+                      >
+                        {reviewSubmitting ? 'Envoi...' : 'Publier mon avis'}
+                      </button>
+                    </form>
+                  )}
+
+                {detailService.status === 'COMPLETED' && detailService.hasReview && (
+                  <p className="review-already-note">
+                    ✓ Un avis a déjà été déposé pour cette prestation.
+                  </p>
+                )}
+
+                {reviewsLoading ? (
+                  <p className="reviews-muted">Chargement des avis...</p>
+                ) : providerReviews && providerReviews.reviews.length > 0 ? (
+                  <div className="reviews-list">
+                    {providerReviews.reviews.map((rev) => (
+                      <article key={rev.id} className="review-card">
+                        <div className="review-card-top">
+                          <div>
+                            <strong>{rev.authorDisplayName}</strong>{' '}
+                            <span className="review-service-ref">· {rev.serviceTitle}</span>
+                          </div>
+                          <span className="stars-gold" title={`${rev.rating}/5`}>
+                            {renderStarIcons(rev.rating)}
+                          </span>
+                        </div>
+                        {rev.comment && <p className="review-comment">{rev.comment}</p>}
+                        <span className="review-date">{formatShortDate(rev.createdAt)}</span>
+                      </article>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
             </div>
           )}
         </main>
 
         {renderMessageNotificationToast()}
+        {renderDemoCheckoutModal()}
 
         {lightbox && (
           <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
@@ -1802,12 +3101,32 @@ export default function App() {
                 </label>
 
                 <label className="field">
+                  <span>Pays &amp; Code pays *</span>
+                  <select
+                    value={countryCode}
+                    onChange={(e) => {
+                      const chosen = findCountry(e.target.value, null);
+                      setCountryCode(chosen.code);
+                      setCountry(chosen.name);
+                    }}
+                    disabled={authLoading}
+                    required
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} — {c.name} ({c.dial})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
                   <span>Téléphone (unique) *</span>
                   <input
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                    placeholder={`ex. ${findCountry(countryCode, country).dial} 6 12 34 56 78`}
                     autoComplete="tel"
                     required
                     disabled={authLoading}
@@ -1907,7 +3226,52 @@ export default function App() {
               <span>Téléphone actuel</span>
               <strong>{session.phone || 'Non renseigné'}</strong>
             </div>
+            <div>
+              <span>Pays</span>
+              <strong>🌍 {formatCountryLabel(session.country || 'France', session.countryCode)}</strong>
+            </div>
+            <div>
+              <span>Abonnement</span>
+              <strong>
+                {isPro ? (
+                  <>
+                    <span className="pro-badge">✨ PRO</span>{' '}
+                    {session.proUntil
+                      ? `jusqu'au ${formatShortDate(session.proUntil)}`
+                      : isAdmin
+                      ? 'Inclus (Admin)'
+                      : 'Actif'}
+                  </>
+                ) : (
+                  'Gratuit (2 annonces · 1 photo)'
+                )}
+              </strong>
+            </div>
           </div>
+
+          {!isPro && (
+            <div className="pro-banner">
+              <div>
+                <strong>✨ Passez au Compte Pro ({formatCents(paymentConfig.proPriceCents)} / 30 jours)</strong>
+                <span>Annonces actives illimitées · 4 photos/annonce · Badge PRO vérifié</span>
+              </div>
+              <button
+                type="button"
+                className="pro-upgrade-btn"
+                disabled={paymentBusy}
+                onClick={() =>
+                  openPaymentPicker(
+                    'checkout/pro',
+                    'Abonnement Compte Pro (30 jours — annonces illimitées & 4 photos)',
+                    paymentConfig.proPriceCents || 1490,
+                    false
+                  )
+                }
+              >
+                {paymentBusy ? 'Chargement...' : 'Passer Pro'}
+              </button>
+            </div>
+          )}
 
           {profileError && <div className="alert">{profileError}</div>}
           {profileSuccess && <div className="success-alert">{profileSuccess}</div>}
@@ -1938,12 +3302,32 @@ export default function App() {
             </label>
 
             <label className="field">
+              <span>Pays &amp; Code pays *</span>
+              <select
+                value={profileCountryCode}
+                onChange={(e) => {
+                  const chosen = findCountry(e.target.value, null);
+                  setProfileCountryCode(chosen.code);
+                  setProfileCountry(chosen.name);
+                }}
+                disabled={profileSaving}
+                required
+              >
+                {COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} — {c.name} ({c.dial})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
               <span>Téléphone (unique) *</span>
               <input
                 type="tel"
                 value={profilePhone}
                 onChange={(e) => setProfilePhone(e.target.value)}
-                placeholder="ex. 06 12 34 56 78 ou +33 6 12 34 56 78"
+                placeholder={`ex. ${findCountry(profileCountryCode, profileCountry).dial} 6 12 34 56 78`}
                 required
                 disabled={profileSaving}
               />
@@ -1982,6 +3366,7 @@ export default function App() {
           </form>
         </main>
         {renderMessageNotificationToast()}
+        {renderDemoCheckoutModal()}
       </div>
     );
   }
@@ -1989,7 +3374,14 @@ export default function App() {
   // 3. Mon espace (/services) — uniquement les services de la personne connectée
   const myUsername = session?.username;
   const myAnnouncements = services.filter((s) => myUsername && s.publisherUsername === myUsername);
+  const myActiveAnnouncementsCount = myAnnouncements.filter(
+    (s) => s.status === 'OPEN' || s.status === 'RESERVED'
+  ).length;
   const myBookings = services.filter((s) => myUsername && s.clientUsername === myUsername);
+  const pendingApprovalAds = services
+    .filter((s) => s.moderationStatus === 'PENDING_APPROVAL')
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  const rejectedAds = services.filter((s) => s.moderationStatus === 'REJECTED');
 
   const tabBaseList =
     activeTab === 'bookings'
@@ -2031,6 +3423,12 @@ export default function App() {
                   <span className={`role-badge role-${(userRole || 'CLIENT').toLowerCase()}`}>
                     {ROLE_LABELS[userRole] || userRole}
                   </span>
+                  {(session.country || session.countryCode) && (
+                    <span className="country-pill">
+                      🌍 {formatCountryLabel(session.country, session.countryCode)}
+                    </span>
+                  )}
+                  {isPro && <span className="pro-badge">✨ PRO</span>}
                 </>
               ) : (
                 'Connectez-vous pour accéder à vos services'
@@ -2042,14 +3440,40 @@ export default function App() {
               Accueil &amp; Catalogue
             </a>
             {isAdmin && (
-              <a
-                className="swagger-link"
-                href="/swagger-ui.html"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Swagger API ↗
-              </a>
+              <>
+                <a
+                  className="swagger-link"
+                  href="/swagger-ui.html"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Swagger API ↗
+                </a>
+                <a
+                  className="swagger-link"
+                  href="http://localhost:3001/d/services-hub-logs"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Grafana Logs ↗
+                </a>
+                <a
+                  className="swagger-link"
+                  href="http://localhost:3001/d/services-hub-metrics"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Métriques ↗
+                </a>
+                <a
+                  className="swagger-link"
+                  href="http://localhost:9090"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Prometheus ↗
+                </a>
+              </>
             )}
             {session?.token ? (
               <>
@@ -2058,7 +3482,11 @@ export default function App() {
                     type="button"
                     className="publish-toggle-btn"
                     onClick={() => {
-                      if (activeTab === 'admin' || activeTab === 'messages') {
+                      if (
+                        activeTab === 'admin' ||
+                        activeTab === 'messages' ||
+                        activeTab === 'payments'
+                      ) {
                         setActiveTab('announcements');
                       }
                       setShowForm((v) => !v);
@@ -2091,9 +3519,99 @@ export default function App() {
           </div>
         </header>
 
+        {session?.token && (
+          <div className={`pro-banner ${isPro ? 'pro-active' : ''}`}>
+            {isPro ? (
+              <>
+                <div>
+                  <strong>
+                    ✨ Compte Pro actif{' '}
+                    {session.proUntil
+                      ? `(jusqu'au ${formatShortDate(session.proUntil)})`
+                      : isAdmin
+                      ? '(Privilèges Admin inclus)'
+                      : ''}
+                  </strong>
+                  <span>
+                    Annonces actives illimitées · Jusqu&apos;à {paymentConfig.proMaxPhotos || 4}{' '}
+                    photos par annonce · Badge PRO affiché sur vos annonces.
+                  </span>
+                </div>
+                {!isAdmin && (
+                  <button
+                    type="button"
+                    className="pro-upgrade-btn"
+                    disabled={paymentBusy}
+                    onClick={() =>
+                      openPaymentPicker(
+                        'checkout/pro',
+                        'Prolongation Compte Pro (+30 jours — annonces illimitées & 4 photos)',
+                        paymentConfig.proPriceCents || 1490,
+                        false
+                      )
+                    }
+                  >
+                    Prolonger (+30j · {formatCents(paymentConfig.proPriceCents)})
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <div>
+                  <strong>
+                    Plan Gratuit — {myActiveAnnouncementsCount}/{paymentConfig.freeMaxActiveAds || 2}{' '}
+                    annonces actives · {paymentConfig.freeMaxPhotos || 1} photo max/annonce
+                  </strong>
+                  <span>
+                    Passez Pro ({formatCents(paymentConfig.proPriceCents)} / 30 jours) pour publier
+                    en illimité, ajouter jusqu&apos;à {paymentConfig.proMaxPhotos || 4} photos et
+                    afficher le badge ✨ PRO.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="pro-upgrade-btn"
+                  disabled={paymentBusy}
+                  onClick={() =>
+                    openPaymentPicker(
+                      'checkout/pro',
+                      'Abonnement Compte Pro (30 jours — annonces illimitées & 4 photos)',
+                      paymentConfig.proPriceCents || 1490,
+                      false
+                    )
+                  }
+                >
+                  {paymentBusy
+                    ? 'Chargement...'
+                    : `✨ Passer Pro (${formatCents(paymentConfig.proPriceCents)}/mois)`}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {paymentBanner && (
+          <div className="success-alert payment-banner">
+            <span>🎉 {paymentBanner}</span>
+            <button
+              type="button"
+              className="banner-close-btn"
+              onClick={() => setPaymentBanner('')}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {showForm && canPublish && (
           <form className="publish-form" onSubmit={handlePublish}>
             <h2>Déposer une nouvelle annonce de service</h2>
+            {!isAdmin && (
+              <div className="moderation-info-note">
+                ℹ️ Toute nouvelle annonce est soumise à validation par un administrateur{' '}
+                <strong>sous 24 h</strong> avant d&apos;apparaître dans le catalogue public.
+              </div>
+            )}
             <div className="publish-grid">
               <label className="field">
                 <span>Titre du service *</span>
@@ -2161,16 +3679,17 @@ export default function App() {
 
             <div className="field">
               <span>
-                Photos de l&apos;annonce ({selectedPhotos.length}/{MAX_PHOTOS} max — 5 Mo/photo)
+                Photos de l&apos;annonce ({selectedPhotos.length}/{userMaxPhotos} max — 5 Mo/photo)
+                {!isPro && ' · Compte Gratuit : 1 photo max'}
               </span>
               <div className="photo-upload-row">
-                <label className={`photo-picker-btn ${selectedPhotos.length >= MAX_PHOTOS ? 'disabled' : ''}`}>
+                <label className={`photo-picker-btn ${selectedPhotos.length >= userMaxPhotos ? 'disabled' : ''}`}>
                   📷 Choisir des photos
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp,image/gif"
                     multiple
-                    disabled={submitting || selectedPhotos.length >= MAX_PHOTOS}
+                    disabled={submitting || selectedPhotos.length >= userMaxPhotos}
                     onChange={handleSelectPhotos}
                   />
                 </label>
@@ -2231,13 +3750,32 @@ export default function App() {
         {error && (
           <div className="alert">
             <span>{error}</span>
-            <button
-              type="button"
-              className="retry-btn"
-              onClick={activeTab === 'admin' ? loadAdminUsers : loadServices}
-            >
-              Actualiser
-            </button>
+            <div className="alert-actions">
+              {!isPro && error.toLowerCase().includes('pro') && (
+                <button
+                  type="button"
+                  className="pro-upgrade-btn small"
+                  disabled={paymentBusy}
+                  onClick={() =>
+                    openPaymentPicker(
+                      'checkout/pro',
+                      'Abonnement Compte Pro (30 jours — annonces illimitées & 4 photos)',
+                      paymentConfig.proPriceCents || 1490,
+                      false
+                    )
+                  }
+                >
+                  ✨ Passer Pro
+                </button>
+              )}
+              <button
+                type="button"
+                className="retry-btn"
+                onClick={activeTab === 'admin' ? loadAdminUsers : loadServices}
+              >
+                Actualiser
+              </button>
+            </div>
           </div>
         )}
 
@@ -2270,13 +3808,30 @@ export default function App() {
               {unreadCount > 0 && <span className="unread-pill">{unreadCount}</span>}
             </button>
           )}
+          {session?.token && (
+            <button
+              type="button"
+              className={activeTab === 'payments' ? 'active' : ''}
+              onClick={() => setActiveTab('payments')}
+            >
+              💳 Paiements
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
               className={activeTab === 'admin' ? 'active admin-tab' : 'admin-tab'}
               onClick={() => setActiveTab('admin')}
             >
-              🛡️ Administration ({adminUsers.length || 'Utilisateurs'})
+              🛡️ Administration
+              {pendingApprovalAds.length > 0 && (
+                <span
+                  className="unread-pill"
+                  title={`${pendingApprovalAds.length} annonce(s) en attente de validation sous 24 h`}
+                >
+                  {pendingApprovalAds.length}
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -2421,59 +3976,98 @@ export default function App() {
               )}
             </div>
           </section>
-        ) : activeTab === 'admin' && isAdmin ? (
-          <section className="admin-panel">
-            <h2>Gestion des utilisateurs et des rôles</h2>
-            {adminLoading ? (
-              <p className="empty">Chargement des comptes utilisateurs...</p>
+        ) : activeTab === 'payments' && session?.token ? (
+          <section className="payments-panel">
+            <div className="payments-head">
+              <div>
+                <h2>💳 Mes paiements &amp; abonnements</h2>
+                <p className="subtitle">
+                  Partenaires disponibles : <strong>💳 Stripe</strong> (
+                  {paymentConfig.stripeConfigured ? 'Live/Test' : 'Démo'}) &amp;{' '}
+                  <strong>🦋 Flutterwave</strong> (
+                  {paymentConfig.flutterwaveConfigured ? 'Live/Test' : 'Démo'}).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary-link"
+                onClick={loadMyPayments}
+                disabled={paymentsLoading}
+              >
+                ↻ Actualiser
+              </button>
+            </div>
+
+            {paymentsLoading ? (
+              <p className="empty">Chargement de votre historique de paiements...</p>
+            ) : myPayments.length === 0 ? (
+              <p className="empty">
+                Aucun paiement enregistré pour le moment. Vous pouvez activer le Compte Pro, booster
+                une annonce « À la une » ou régler une réservation en ligne via Stripe ou Flutterwave.
+              </p>
             ) : (
               <div className="admin-table-wrap">
                 <table className="admin-table">
                   <thead>
                     <tr>
-                      <th>ID</th>
-                      <th>Utilisateur</th>
-                      <th>Nom affiché</th>
-                      <th>Email</th>
-                      <th>Téléphone</th>
-                      <th>Rôle</th>
+                      <th>Date</th>
+                      <th>Partenaire</th>
+                      <th>Type</th>
+                      <th>Description</th>
+                      <th>Montant</th>
+                      <th>Statut</th>
+                      <th>Mode</th>
                       <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {adminUsers.map((u) => {
-                      const isSelf = u.username === session.username;
-                      const busy = adminBusyId === u.id;
+                    {myPayments.map((tx) => {
+                      const txBusy = paymentActionId === tx.id;
                       return (
-                        <tr key={u.id}>
-                          <td>#{u.id}</td>
+                        <tr key={tx.id}>
+                          <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
                           <td>
-                            <strong>@{u.username}</strong>
-                            {isSelf && <span className="me-pill">Vous</span>}
-                          </td>
-                          <td>{u.displayName}</td>
-                          <td>{u.email || '—'}</td>
-                          <td>{u.phone || '—'}</td>
-                          <td>
-                            <select
-                              value={u.role}
-                              disabled={busy || isSelf}
-                              onChange={(e) => handleAdminChangeRole(u.id, e.target.value)}
+                            <span
+                              className={`provider-badge ${
+                                tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                              }`}
                             >
-                              <option value="CLIENT">Client</option>
-                              <option value="PUBLISHER">Déposeur d&apos;annonce</option>
-                              <option value="ADMIN">Administrateur</option>
-                            </select>
+                              {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                            </span>
+                          </td>
+                          <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
+                          <td>{tx.description}</td>
+                          <td>
+                            <strong>{formatCents(tx.amountCents)}</strong>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="delete-btn"
-                              disabled={busy || isSelf}
-                              onClick={() => handleAdminDeleteUser(u.id)}
+                            <span
+                              className={`pay-status pay-${(tx.status || '').toLowerCase()}`}
+                              title={tx.cancelReason || ''}
                             >
-                              Supprimer
-                            </button>
+                              {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="mode-pill">{tx.mode}</span>
+                          </td>
+                          <td>
+                            {tx.status === 'PENDING' ? (
+                              <button
+                                type="button"
+                                className="cancel-pay-btn"
+                                disabled={txBusy}
+                                onClick={() => handleCancelPayment(tx.id)}
+                              >
+                                {txBusy ? '...' : 'Annuler'}
+                              </button>
+                            ) : tx.status === 'REFUNDED' && tx.refundedAt ? (
+                              <span className="party-sub">
+                                Remboursé le {formatShortDate(tx.refundedAt)}
+                              </span>
+                            ) : (
+                              <span className="party-sub">—</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -2482,42 +4076,602 @@ export default function App() {
                 </table>
               </div>
             )}
-            <div className="admin-section">
-              <h2>Paramétrage des catégories (Base de données)</h2>
-              <form className="category-form" onSubmit={handleAddCategory}>
-                <input
-                  type="text"
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                  placeholder="Nouvelle catégorie (ex. Photographie, Coaching...)"
-                  minLength={2}
-                  maxLength={60}
-                  disabled={categoryBusy}
-                />
-                <button
-                  type="submit"
-                  className="primary-btn"
-                  disabled={categoryBusy || newCategoryName.trim().length < 2}
+          </section>
+        ) : activeTab === 'admin' && isAdmin ? (
+          <section className="admin-panel">
+            <div className="admin-subtabs" role="tablist" aria-label="Rubriques d'administration">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'moderation'}
+                className={`admin-subtab ${adminSubTab === 'moderation' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('moderation')}
+              >
+                ✅ Validation annonces (24 h)
+                <span
+                  className={`subtab-count ${pendingApprovalAds.length > 0 ? 'urgent' : ''}`}
                 >
-                  + Ajouter
-                </button>
-              </form>
-              <div className="category-chips">
-                {categories.map((cat) => (
-                  <span key={cat.id} className="category-chip">
-                    {cat.name}
-                    <button
-                      type="button"
-                      title="Supprimer cette catégorie"
-                      disabled={categoryBusy || categories.length <= 1}
-                      onClick={() => handleDeleteCategory(cat.id)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
+                  {pendingApprovalAds.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'payments'}
+                className={`admin-subtab ${adminSubTab === 'payments' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('payments')}
+              >
+                💰 Revenus &amp; Paiements
+                <span className="subtab-count">{adminPayments.totalElements}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'users'}
+                className={`admin-subtab ${adminSubTab === 'users' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('users')}
+              >
+                👥 Utilisateurs &amp; Rôles
+                <span className="subtab-count">{adminUsers.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminSubTab === 'categories'}
+                className={`admin-subtab ${adminSubTab === 'categories' ? 'active' : ''}`}
+                onClick={() => setAdminSubTab('categories')}
+              >
+                🏷️ Catégories
+                <span className="subtab-count">{categories.length}</span>
+              </button>
             </div>
+
+            {adminSubTab === 'moderation' && (
+              <div className="admin-section">
+                <div className="payments-head">
+                  <h2>✅ Annonces en attente de validation sous 24 h ({pendingApprovalAds.length})</h2>
+                  <button
+                    type="button"
+                    className="secondary-link"
+                    onClick={loadServices}
+                    disabled={loading}
+                  >
+                    ↻ Actualiser
+                  </button>
+                </div>
+
+                {pendingApprovalAds.length === 0 ? (
+                  <p className="empty">
+                    🎉 Aucune annonce en attente de validation pour le moment.
+                  </p>
+                ) : (
+                  <div className="moderation-list">
+                    {pendingApprovalAds.map((ad) => {
+                      const countdown = getModerationCountdown(ad.moderationDeadline);
+                      const busy = actionId === ad.id;
+                      const cover = ad.photoUrls && ad.photoUrls[0];
+                      return (
+                        <article key={ad.id} className="moderation-card">
+                          {cover && (
+                            <img
+                              src={cover}
+                              alt={ad.title}
+                              className="moderation-thumb"
+                              onClick={() =>
+                                setLightbox({
+                                  urls: ad.photoUrls,
+                                  index: 0,
+                                  title: ad.title,
+                                })
+                              }
+                            />
+                          )}
+                          <div className="moderation-body">
+                            <div className="moderation-top">
+                              <div className="badge-cluster">
+                                <span
+                                  className={`deadline-pill ${countdown.overdue ? 'overdue' : ''}`}
+                                >
+                                  {countdown.text}
+                                </span>
+                                <span className="category-badge">{ad.category}</span>
+                                {ad.location && (
+                                  <span className="location-badge">📍 {ad.location}</span>
+                                )}
+                              </div>
+                              <strong className="service-price">
+                                {ad.price !== null && ad.price !== undefined
+                                  ? `${Number(ad.price).toFixed(2).replace(/\.00$/, '')} €`
+                                  : 'À convenir'}
+                              </strong>
+                            </div>
+                            <h3>
+                              <a
+                                href={`/services/${ad.id}`}
+                                className="service-title-link"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  navigate('detail', ad.id);
+                                }}
+                              >
+                                #{ad.id} · {ad.title}
+                              </a>
+                            </h3>
+                            {ad.description && <p className="service-desc">{ad.description}</p>}
+                            <div className="moderation-meta">
+                              <span>
+                                Déposeur : <strong>{ad.publisherDisplayName}</strong> (@
+                                {ad.publisherUsername})
+                                {ad.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                              </span>
+                              <span>Soumise le {formatShortDate(ad.createdAt)}</span>
+                            </div>
+                            <div className="moderation-actions">
+                              <a
+                                href={`/services/${ad.id}`}
+                                className="view-service-link"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  navigate('detail', ad.id);
+                                }}
+                              >
+                                👁️ Détails
+                              </a>
+                              <button
+                                type="button"
+                                className="approve-btn"
+                                disabled={busy}
+                                onClick={() => handleApproveService(ad.id)}
+                              >
+                                {busy ? '...' : '✅ Valider & Publier'}
+                              </button>
+                              <button
+                                type="button"
+                                className="reject-btn"
+                                disabled={busy}
+                                onClick={() => handleRejectService(ad)}
+                              >
+                                ❌ Refuser
+                              </button>
+                              <button
+                                type="button"
+                                className="delete-btn"
+                                disabled={busy}
+                                onClick={() => handleServiceAction(ad.id, '', 'DELETE')}
+                              >
+                                Supprimer
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {rejectedAds.length > 0 && (
+                  <div className="rejected-section">
+                    <h3>❌ Annonces refusées ({rejectedAds.length})</h3>
+                    <div className="moderation-list">
+                      {rejectedAds.map((ad) => {
+                        const busy = actionId === ad.id;
+                        return (
+                          <article key={ad.id} className="moderation-card rejected">
+                            <div className="moderation-body">
+                              <div className="moderation-top">
+                                <strong>
+                                  #{ad.id} · {ad.title}
+                                </strong>
+                                <span className="mod-badge mod-rejected">❌ Refusée</span>
+                              </div>
+                              <p className="service-desc">
+                                Motif : {ad.moderationNote || 'Non précisé'} · Par @
+                                {ad.publisherUsername}
+                              </p>
+                              <div className="moderation-actions">
+                                <button
+                                  type="button"
+                                  className="approve-btn"
+                                  disabled={busy}
+                                  onClick={() => handleApproveService(ad.id)}
+                                >
+                                  ✅ Valider finalement
+                                </button>
+                                <button
+                                  type="button"
+                                  className="delete-btn"
+                                  disabled={busy}
+                                  onClick={() => handleServiceAction(ad.id, '', 'DELETE')}
+                                >
+                                  Supprimer
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {adminSubTab === 'payments' && (
+              <div className="admin-revenue-section">
+                <div className="payments-head">
+                  <h2>💰 Revenus de la plateforme (Monétisation)</h2>
+                  <button
+                    type="button"
+                    className="secondary-link"
+                    onClick={() => {
+                      loadAdminRevenue();
+                      loadAdminPayments();
+                    }}
+                    disabled={adminRevenueLoading || adminPaymentsLoading}
+                  >
+                    ↻ Actualiser
+                  </button>
+                </div>
+                {adminRevenueLoading && !adminRevenue ? (
+                  <p className="empty">Chargement des revenus...</p>
+                ) : adminRevenue ? (
+                  <div className="revenue-kpi-grid">
+                    <div className="revenue-kpi highlight">
+                      <span>Revenus plateforme</span>
+                      <strong>{formatCents(adminRevenue.totalPlatformRevenueCents)}</strong>
+                      <small>{adminRevenue.paidCount} paiements validés</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Abonnements Pro</span>
+                      <strong>{formatCents(adminRevenue.proRevenueCents)}</strong>
+                      <small>{formatCents(paymentConfig.proPriceCents)} / 30j</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Boosts « À la une »</span>
+                      <strong>{formatCents(adminRevenue.boostRevenueCents)}</strong>
+                      <small>{formatCents(paymentConfig.boostPriceCents)} / 7j</small>
+                    </div>
+                    <div className="revenue-kpi">
+                      <span>Commissions ({paymentConfig.commissionPercent}%)</span>
+                      <strong>{formatCents(adminRevenue.bookingCommissionCents)}</strong>
+                      <small>Volume brut : {formatCents(adminRevenue.totalGrossVolumeCents)}</small>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="admin-all-payments">
+                  <div className="payments-head">
+                    <h3>📋 Tous les paiements ({adminPayments.totalElements})</h3>
+                  </div>
+
+                  <div className="filter-bar admin-pay-filter">
+                    <input
+                      type="text"
+                      className="search-input"
+                      value={adminPaySearch}
+                      onChange={(e) => {
+                        setAdminPaySearch(e.target.value);
+                        setAdminPaymentsPage(1);
+                      }}
+                      placeholder="Rechercher un payeur, un payé, une annonce..."
+                    />
+                    <select
+                      value={adminPayProviderFilter}
+                      onChange={(e) => {
+                        setAdminPayProviderFilter(e.target.value);
+                        setAdminPaymentsPage(1);
+                      }}
+                    >
+                      <option value="ALL">Tous partenaires</option>
+                      <option value="STRIPE">💳 Stripe</option>
+                      <option value="FLUTTERWAVE">🦋 Flutterwave</option>
+                    </select>
+                    <select
+                      value={adminPayStatusFilter}
+                      onChange={(e) => {
+                        setAdminPayStatusFilter(e.target.value);
+                        setAdminPaymentsPage(1);
+                      }}
+                    >
+                      <option value="ALL">Tous statuts</option>
+                      <option value="PAID">Payé</option>
+                      <option value="PENDING">En attente</option>
+                      <option value="REFUNDED">Remboursé</option>
+                      <option value="CANCELED">Annulé</option>
+                      <option value="FAILED">Échoué</option>
+                    </select>
+                  </div>
+
+                  {adminPaymentsLoading ? (
+                    <p className="empty">Chargement de la liste des paiements...</p>
+                  ) : adminPayments.content.length === 0 ? (
+                    <p className="empty">Aucun paiement ne correspond à vos critères.</p>
+                  ) : (
+                    <>
+                      <div className="admin-table-wrap">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>ID</th>
+                              <th>Date</th>
+                              <th>Payeur</th>
+                              <th>Payé (Bénéficiaire)</th>
+                              <th>Partenaire</th>
+                              <th>Type &amp; Motif</th>
+                              <th>Montant</th>
+                              <th>Part plateforme</th>
+                              <th>Statut</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {adminPayments.content.map((tx) => {
+                              const isPlatformPayee = tx.payeeUsername === 'platform';
+                              const txBusy = paymentActionId === tx.id;
+                              return (
+                                <tr key={tx.id}>
+                                  <td>#{tx.id}</td>
+                                  <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                                  <td>
+                                    <div className="party-cell">
+                                      <strong>{tx.displayName || tx.username}</strong>
+                                      <span className="party-sub">@{tx.username}</span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    {isPlatformPayee ? (
+                                      <span className="platform-payee-pill">
+                                        🏛️ {tx.payeeDisplayName || 'Services Hub (Plateforme)'}
+                                      </span>
+                                    ) : (
+                                      <div className="party-cell">
+                                        <strong>{tx.payeeDisplayName}</strong>
+                                        <span className="party-sub">
+                                          @{tx.payeeUsername} · net {formatCents(tx.payeeAmountCents)}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={`provider-badge ${
+                                        tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                                      }`}
+                                    >
+                                      {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <div className="party-cell">
+                                      <strong>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</strong>
+                                      {tx.description && (
+                                        <span className="party-sub">{tx.description}</span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong>{formatCents(tx.amountCents)}</strong>
+                                  </td>
+                                  <td>
+                                    <strong>{formatCents(tx.platformFeeCents)}</strong>
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={`pay-status pay-${(tx.status || '').toLowerCase()}`}
+                                      title={tx.cancelReason || ''}
+                                    >
+                                      {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    {tx.status === 'PENDING' ? (
+                                      <button
+                                        type="button"
+                                        className="cancel-pay-btn"
+                                        disabled={txBusy}
+                                        onClick={() => handleCancelPayment(tx.id)}
+                                      >
+                                        {txBusy ? '...' : 'Annuler'}
+                                      </button>
+                                    ) : tx.status === 'PAID' ? (
+                                      <button
+                                        type="button"
+                                        className="refund-pay-btn"
+                                        disabled={txBusy}
+                                        onClick={() => handleRefundPayment(tx)}
+                                      >
+                                        {txBusy ? '...' : '↩ Rembourser'}
+                                      </button>
+                                    ) : tx.status === 'REFUNDED' && tx.refundedAt ? (
+                                      <span className="party-sub" title={tx.cancelReason || ''}>
+                                        {formatShortDate(tx.refundedAt)}
+                                      </span>
+                                    ) : (
+                                      <span className="party-sub">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {adminPayments.totalPages > 1 && (
+                        <nav className="pagination-bar" aria-label="Pagination des paiements">
+                          <span className="pagination-info">
+                            Paiements {adminPayments.page * adminPayments.size + 1}–
+                            {Math.min(
+                              (adminPayments.page + 1) * adminPayments.size,
+                              adminPayments.totalElements
+                            )}{' '}
+                            sur {adminPayments.totalElements} · Page {adminPayments.page + 1}/
+                            {adminPayments.totalPages} (20 / page)
+                          </span>
+                          <div className="pagination-controls">
+                            <button
+                              type="button"
+                              className="page-btn"
+                              disabled={adminPayments.page <= 0}
+                              onClick={() => setAdminPaymentsPage(adminPayments.page)}
+                            >
+                              ← Précédente
+                            </button>
+                            {Array.from({ length: adminPayments.totalPages }, (_, i) => i + 1).map(
+                              (p) => (
+                                <button
+                                  type="button"
+                                  key={p}
+                                  className={`page-btn ${
+                                    p === adminPayments.page + 1 ? 'active' : ''
+                                  }`}
+                                  onClick={() => setAdminPaymentsPage(p)}
+                                >
+                                  {p}
+                                </button>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              className="page-btn"
+                              disabled={adminPayments.page + 1 >= adminPayments.totalPages}
+                              onClick={() => setAdminPaymentsPage(adminPayments.page + 2)}
+                            >
+                              Suivante →
+                            </button>
+                          </div>
+                        </nav>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {adminSubTab === 'users' && (
+              <div className="admin-section">
+                <div className="payments-head">
+                  <h2>👥 Gestion des utilisateurs et des rôles ({adminUsers.length})</h2>
+                  <button
+                    type="button"
+                    className="secondary-link"
+                    onClick={loadAdminUsers}
+                    disabled={adminLoading}
+                  >
+                    ↻ Actualiser
+                  </button>
+                </div>
+                {adminLoading ? (
+                  <p className="empty">Chargement des comptes utilisateurs...</p>
+                ) : (
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Utilisateur</th>
+                          <th>Nom affiché</th>
+                          <th>Email</th>
+                          <th>Téléphone</th>
+                          <th>Pays</th>
+                          <th>Plan</th>
+                          <th>Rôle</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {adminUsers.map((u) => {
+                          const isSelf = u.username === session.username;
+                          const busy = adminBusyId === u.id;
+                          return (
+                            <tr key={u.id}>
+                              <td>#{u.id}</td>
+                              <td>
+                                <strong>@{u.username}</strong>
+                                {isSelf && <span className="me-pill">Vous</span>}
+                              </td>
+                              <td>{u.displayName}</td>
+                              <td>{u.email || '—'}</td>
+                              <td>{u.phone || '—'}</td>
+                              <td>{formatCountryLabel(u.country, u.countryCode)}</td>
+                              <td>
+                                {u.pro ? (
+                                  <span className="pro-badge" title={u.proUntil ? `Jusqu'au ${formatShortDate(u.proUntil)}` : 'Admin'}>
+                                    ✨ PRO
+                                  </span>
+                                ) : (
+                                  <span className="free-pill">Gratuit</span>
+                                )}
+                              </td>
+                              <td>
+                                <select
+                                  value={u.role}
+                                  disabled={busy || isSelf}
+                                  onChange={(e) => handleAdminChangeRole(u.id, e.target.value)}
+                                >
+                                  <option value="CLIENT">Client</option>
+                                  <option value="PUBLISHER">Déposeur d&apos;annonce</option>
+                                  <option value="ADMIN">Administrateur</option>
+                                </select>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="delete-btn"
+                                  disabled={busy || isSelf}
+                                  onClick={() => handleAdminDeleteUser(u.id)}
+                                >
+                                  Supprimer
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {adminSubTab === 'categories' && (
+              <div className="admin-section">
+                <h2>🏷️ Paramétrage des catégories ({categories.length})</h2>
+                <form className="category-form" onSubmit={handleAddCategory}>
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="Nouvelle catégorie (ex. Photographie, Coaching...)"
+                    minLength={2}
+                    maxLength={60}
+                    disabled={categoryBusy}
+                  />
+                  <button
+                    type="submit"
+                    className="primary-btn"
+                    disabled={categoryBusy || newCategoryName.trim().length < 2}
+                  >
+                    + Ajouter
+                  </button>
+                </form>
+                <div className="category-chips">
+                  {categories.map((cat) => (
+                    <span key={cat.id} className="category-chip">
+                      {cat.name}
+                      <button
+                        type="button"
+                        title="Supprimer cette catégorie"
+                        disabled={categoryBusy || categories.length <= 1}
+                        onClick={() => handleDeleteCategory(cat.id)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         ) : (
           <>
@@ -2566,10 +4720,34 @@ export default function App() {
                   return (
                     <article
                       key={service.id}
-                      className={`service-card status-${service.status.toLowerCase()}`}
+                      className={`service-card status-${service.status.toLowerCase()} ${
+                        service.featured ? 'featured-card' : ''
+                      }`}
                     >
                       <div className="service-top">
                         <div className="service-meta">
+                          {service.featured && (
+                            <span className="featured-badge">
+                              ⭐ À la une
+                              {service.featuredUntil
+                                ? ` jusqu'au ${formatShortDate(service.featuredUntil)}`
+                                : ''}
+                            </span>
+                          )}
+                          {service.moderationStatus === 'PENDING_APPROVAL' && (
+                            <span className="mod-badge mod-pending">
+                              ⏳ Validation Admin (
+                              {getModerationCountdown(service.moderationDeadline).text})
+                            </span>
+                          )}
+                          {service.moderationStatus === 'REJECTED' && (
+                            <span
+                              className="mod-badge mod-rejected"
+                              title={service.moderationNote || ''}
+                            >
+                              ❌ Refusée
+                            </span>
+                          )}
                           <span className={`status-badge status-${service.status.toLowerCase()}`}>
                             {STATUS_LABELS[service.status] || service.status}
                           </span>
@@ -2586,6 +4764,11 @@ export default function App() {
                       </div>
 
                       <h3 className="service-title">{service.title}</h3>
+                      {service.moderationStatus === 'REJECTED' && service.moderationNote && (
+                        <div className="moderation-reject-note">
+                          Motif du refus : {service.moderationNote}
+                        </div>
+                      )}
                       {service.description && <p className="service-desc">{service.description}</p>}
 
                       {service.photoUrls && service.photoUrls.length > 0 && (
@@ -2624,6 +4807,12 @@ export default function App() {
                           <span className="party-label">Déposeur d&apos;annonce :</span>{' '}
                           <strong>{service.publisherDisplayName}</strong>{' '}
                           <span className="party-handle">@{service.publisherUsername}</span>
+                          {service.publisherPro && <span className="pro-badge">✨ PRO</span>}
+                          {service.providerRating != null && (
+                            <span className="rating-pill">
+                              ★ {Number(service.providerRating).toFixed(1)} ({service.providerReviewCount})
+                            </span>
+                          )}
                           {isPublisher && <span className="me-pill">Vous</span>}
                         </div>
                         {service.clientUsername && (
@@ -2701,9 +4890,54 @@ export default function App() {
                           </>
                         )}
 
-                        {(isPublisher || isAdmin) && (service.photoUrls?.length || 0) < MAX_PHOTOS && (
+                        {service.moderationStatus === 'REJECTED' && (isPublisher || isAdmin) && (
+                          <button
+                            type="button"
+                            className="resubmit-btn"
+                            disabled={busy}
+                            onClick={() => handleResubmitService(service.id)}
+                          >
+                            ↻ Re-soumettre (24 h)
+                          </button>
+                        )}
+
+                        {isApprovedListing(service) && service.status === 'OPEN' && (isPublisher || isAdmin) && (
+                          <button
+                            type="button"
+                            className="boost-btn"
+                            disabled={busy || paymentBusy}
+                            onClick={() =>
+                              openPaymentPicker(
+                                `checkout/boost/${service.id}`,
+                                `Boost « À la une » 7 jours — ${service.title}`,
+                                paymentConfig.boostPriceCents || 390,
+                                false
+                              )
+                            }
+                          >
+                            {service.featured
+                              ? `⭐ Prolonger « À la une » (+7j)`
+                              : `🚀 Booster « À la une » (${formatCents(paymentConfig.boostPriceCents)})`}
+                          </button>
+                        )}
+
+                        {service.status === 'COMPLETED' && (isClient || isAdmin) && (
+                          service.hasReview ? (
+                            <span className="review-done-pill">✓ Avis publié</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="boost-btn"
+                              onClick={() => navigate('detail', service.id)}
+                            >
+                              ⭐ Laisser un avis
+                            </button>
+                          )
+                        )}
+
+                        {(isPublisher || isAdmin) && (service.photoUrls?.length || 0) < userMaxPhotos && (
                           <label className="add-photo-inline-btn">
-                            📷 + Photos ({service.photoUrls?.length || 0}/{MAX_PHOTOS})
+                            📷 + Photos ({service.photoUrls?.length || 0}/{userMaxPhotos})
                             <input
                               type="file"
                               accept="image/jpeg,image/png,image/webp,image/gif"
@@ -2737,6 +4971,7 @@ export default function App() {
       </main>
 
       {renderMessageNotificationToast()}
+      {renderDemoCheckoutModal()}
 
       {lightbox && (
         <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>

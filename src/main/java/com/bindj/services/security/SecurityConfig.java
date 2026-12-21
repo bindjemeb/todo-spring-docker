@@ -1,6 +1,8 @@
 package com.bindj.services.security;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -25,10 +27,14 @@ import java.util.List;
 @EnableWebSecurity
 public class SecurityConfig {
 
-    private final JwtAuthFilter jwtAuthFilter;
+    private static final Logger log = LogManager.getLogger(SecurityConfig.class);
 
-    public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
+    private final JwtAuthFilter jwtAuthFilter;
+    private final RequestLoggingFilter requestLoggingFilter;
+
+    public SecurityConfig(JwtAuthFilter jwtAuthFilter, RequestLoggingFilter requestLoggingFilter) {
         this.jwtAuthFilter = jwtAuthFilter;
+        this.requestLoggingFilter = requestLoggingFilter;
     }
 
     @Bean
@@ -39,12 +45,16 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, res, e) -> {
+                            log.error("[EXCEPTION][AUTH_REQUIRED] {} {} | detail={}",
+                                    req.getMethod(), req.getRequestURI(), e.getMessage());
                             res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                             res.setCharacterEncoding(StandardCharsets.UTF_8.name());
                             res.setContentType(MediaType.APPLICATION_JSON_VALUE);
                             res.getWriter().write("{\"message\":\"Authentification requise\"}");
                         })
                         .accessDeniedHandler((req, res, e) -> {
+                            log.error("[EXCEPTION][FORBIDDEN] {} {} | detail={}",
+                                    req.getMethod(), req.getRequestURI(), e.getMessage());
                             res.setStatus(HttpServletResponse.SC_FORBIDDEN);
                             res.setCharacterEncoding(StandardCharsets.UTF_8.name());
                             res.setContentType(MediaType.APPLICATION_JSON_VALUE);
@@ -56,16 +66,21 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/services/my-announcements").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/services/my-bookings").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/services", "/api/services/{id:\\d+}", "/api/services/photos/*", "/api/categories").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/reviews/**", "/api/payments/config").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/payments/webhook", "/api/payments/webhook/**").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/prometheus").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasRole("ADMIN")
-                        .requestMatchers("/api/admin/**", "/api/categories/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/services", "/api/services/*/photos").hasAnyRole("PUBLISHER", "ADMIN")
+                        .requestMatchers("/api/admin/**", "/api/categories/**", "/api/payments/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/services/*/approve", "/api/services/*/reject").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/services", "/api/services/*/photos", "/api/services/*/resubmit", "/api/payments/checkout/boost/*").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/services/*/photos/*").hasAnyRole("PUBLISHER", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/services/*").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/services/*/book").authenticated()
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(requestLoggingFilter, JwtAuthFilter.class);
 
         return http.build();
     }

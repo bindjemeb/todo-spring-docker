@@ -5,8 +5,10 @@ import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
 import com.bindj.services.repositories.AppUserRepository;
+import com.bindj.services.repositories.PaymentTransactionRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import com.bindj.services.repositories.ServiceReviewRepository;
 import com.bindj.services.repositories.TransactionMessageRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.List;
 
 @RestController
@@ -37,22 +40,50 @@ public class AdminController {
     private final ServiceListingRepository serviceRepository;
     private final ServicePhotoRepository photoRepository;
     private final TransactionMessageRepository messageRepository;
+    private final ServiceReviewRepository reviewRepository;
+    private final PaymentTransactionRepository paymentRepository;
 
     public AdminController(
             AppUserRepository userRepository,
             ServiceListingRepository serviceRepository,
             ServicePhotoRepository photoRepository,
-            TransactionMessageRepository messageRepository
+            TransactionMessageRepository messageRepository,
+            ServiceReviewRepository reviewRepository,
+            PaymentTransactionRepository paymentRepository
     ) {
         this.userRepository = userRepository;
         this.serviceRepository = serviceRepository;
         this.photoRepository = photoRepository;
         this.messageRepository = messageRepository;
+        this.reviewRepository = reviewRepository;
+        this.paymentRepository = paymentRepository;
     }
 
-    public record UserSummary(Long id, String username, String displayName, String email, String phone, Role role) {
+    public record UserSummary(
+            Long id,
+            String username,
+            String displayName,
+            String email,
+            String phone,
+            String country,
+            String countryCode,
+            Role role,
+            boolean pro,
+            Instant proUntil
+    ) {
         public static UserSummary from(AppUser u) {
-            return new UserSummary(u.getId(), u.getUsername(), u.getDisplayName(), u.getEmail(), u.getPhone(), u.getRole());
+            return new UserSummary(
+                    u.getId(),
+                    u.getUsername(),
+                    u.getDisplayName(),
+                    u.getEmail(),
+                    u.getPhone(),
+                    u.getCountry(),
+                    u.getCountryCode(),
+                    u.getRole(),
+                    u.isPro(),
+                    u.getProUntil()
+            );
         }
     }
 
@@ -113,12 +144,16 @@ public class AdminController {
             serviceRepository.save(s);
         }
 
-        // Supprime les messages liés à cet utilisateur ou à ses annonces
+        // Supprime les avis, paiements et messages liés à cet utilisateur ou à ses annonces
+        reviewRepository.deleteByAuthorOrProvider(target, target);
+        paymentRepository.deleteByUser(target);
         messageRepository.deleteBySenderOrRecipientOrClient(target, target, target);
 
         // Supprime les photos puis les annonces déposées par cet utilisateur
         List<ServiceListing> ads = serviceRepository.findByPublisherOrderByCreatedAtDesc(target);
         for (ServiceListing ad : ads) {
+            reviewRepository.deleteByServiceListingId(ad.getId());
+            paymentRepository.deleteByServiceListingId(ad.getId());
             messageRepository.deleteByServiceListingId(ad.getId());
             photoRepository.deleteByServiceListingId(ad.getId());
         }

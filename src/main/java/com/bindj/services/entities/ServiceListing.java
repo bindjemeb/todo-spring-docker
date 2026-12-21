@@ -1,5 +1,6 @@
 package com.bindj.services.entities;
 
+import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.ServiceStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -45,6 +46,22 @@ public class ServiceListing {
 
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
+
+    @Column
+    private Instant featuredUntil;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 24)
+    private ModerationStatus moderationStatus = ModerationStatus.APPROVED;
+
+    @Column
+    private Instant moderationDeadline;
+
+    @Column
+    private Instant moderatedAt;
+
+    @Column(length = 255)
+    private String moderationNote;
 
     @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "publisher_id", nullable = false)
@@ -131,5 +148,53 @@ public class ServiceListing {
 
     public void setClient(AppUser client) {
         this.client = client;
+    }
+
+    public Instant getFeaturedUntil() {
+        return featuredUntil;
+    }
+
+    public void setFeaturedUntil(Instant featuredUntil) {
+        this.featuredUntil = featuredUntil;
+    }
+
+    public boolean isFeatured() {
+        return featuredUntil != null && featuredUntil.isAfter(Instant.now());
+    }
+
+    public ModerationStatus getModerationStatus() {
+        return moderationStatus != null ? moderationStatus : ModerationStatus.APPROVED;
+    }
+
+    public void setModerationStatus(ModerationStatus moderationStatus) {
+        this.moderationStatus = moderationStatus != null ? moderationStatus : ModerationStatus.APPROVED;
+    }
+
+    public boolean isApproved() {
+        return getModerationStatus() == ModerationStatus.APPROVED;
+    }
+
+    public Instant getModerationDeadline() {
+        return moderationDeadline;
+    }
+
+    public void setModerationDeadline(Instant moderationDeadline) {
+        this.moderationDeadline = moderationDeadline;
+    }
+
+    public Instant getModeratedAt() {
+        return moderatedAt;
+    }
+
+    public void setModeratedAt(Instant moderatedAt) {
+        this.moderatedAt = moderatedAt;
+    }
+
+    public String getModerationNote() {
+        return moderationNote;
+    }
+
+    public void setModerationNote(String moderationNote) {
+        this.moderationNote = moderationNote;
     }
 }

@@ -11,6 +11,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.time.Instant;
+
 @Entity
 @Table(name = "users")
 public class AppUser {
@@ -31,6 +33,12 @@ public class AppUser {
     @Column(unique = true, length = 30)
     private String phone;
 
+    @Column(length = 80)
+    private String country;
+
+    @Column(length = 8)
+    private String countryCode;
+
     @JsonIgnore
     @Column(nullable = false)
     private String passwordHash;
@@ -38,6 +46,9 @@ public class AppUser {
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private Role role = Role.CLIENT;
+
+    @Column
+    private Instant proUntil;
 
     public AppUser() {
     }
@@ -94,6 +105,22 @@ public class AppUser {
         this.phone = phone;
     }
 
+    public String getCountry() {
+        return country;
+    }
+
+    public void setCountry(String country) {
+        this.country = country;
+    }
+
+    public String getCountryCode() {
+        return countryCode;
+    }
+
+    public void setCountryCode(String countryCode) {
+        this.countryCode = countryCode;
+    }
+
     public String getPasswordHash() {
         return passwordHash;
     }
@@ -108,5 +135,17 @@ public class AppUser {
 
     public void setRole(Role role) {
         this.role = role != null ? role : Role.CLIENT;
+    }
+
+    public Instant getProUntil() {
+        return proUntil;
+    }
+
+    public void setProUntil(Instant proUntil) {
+        this.proUntil = proUntil;
+    }
+
+    public boolean isPro() {
+        return getRole() == Role.ADMIN || (proUntil != null && proUntil.isAfter(Instant.now()));
     }
 }
