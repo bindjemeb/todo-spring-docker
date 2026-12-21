@@ -1810,6 +1810,61 @@ body {
   color: #0f172a;
 }
 
+/* Pagination des annonces (15 par page) */
+.pagination-bar {
+  margin-top: 18px;
+  padding: 10px 14px;
+  background: rgba(255, 251, 242, 0.88);
+  border: 1px solid rgba(154, 107, 36, 0.3);
+  border-radius: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pagination-info {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #4a371e;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.page-btn {
+  min-width: 34px;
+  padding: 6px 11px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #2c1f0e;
+  background: #ffffff;
+  border: 1px solid #d6be92;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.page-btn:hover:not(:disabled) {
+  background: #fef7e6;
+  border-color: #8f621e;
+}
+
+.page-btn.active {
+  background: #8f621e;
+  color: #ffffff;
+  border-color: #8f621e;
+}
+
+.page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .footer {
   margin-top: auto;
   padding-top: 14px;

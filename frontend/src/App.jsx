@@ -8,6 +8,7 @@ const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
 const MAX_PHOTOS = 4;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const PAGE_SIZE = 15;
 
 const STATUS_LABELS = {
   OPEN: 'Disponible',
@@ -66,6 +67,7 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [actionId, setActionId] = useState(null);
@@ -949,6 +951,58 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, categoryFilter, statusFilter, activeTab, route]);
+
+  function goToPage(page) {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderPagination(totalItems, safePage, totalPages) {
+    if (totalPages <= 1) return null;
+    const from = (safePage - 1) * PAGE_SIZE + 1;
+    const to = Math.min(safePage * PAGE_SIZE, totalItems);
+    const pages = Array.from({ length: totalPages }, (_, i) => i + 1);
+
+    return (
+      <nav className="pagination-bar" aria-label="Pagination des annonces">
+        <span className="pagination-info">
+          Annonces {from}–{to} sur {totalItems} · Page {safePage}/{totalPages}
+        </span>
+        <div className="pagination-controls">
+          <button
+            type="button"
+            className="page-btn"
+            disabled={safePage <= 1}
+            onClick={() => goToPage(safePage - 1)}
+          >
+            ← Précédente
+          </button>
+          {pages.map((p) => (
+            <button
+              type="button"
+              key={p}
+              className={`page-btn ${p === safePage ? 'active' : ''}`}
+              onClick={() => goToPage(p)}
+            >
+              {p}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="page-btn"
+            disabled={safePage >= totalPages}
+            onClick={() => goToPage(safePage + 1)}
+          >
+            Suivante →
+          </button>
+        </div>
+      </nav>
+    );
+  }
+
   function handleNavClick(e, targetRoute) {
     e.preventDefault();
     navigate(targetRoute);
@@ -966,6 +1020,12 @@ export default function App() {
       }
       return true;
     });
+    const homeTotalPages = Math.max(1, Math.ceil(filteredHomeServices.length / PAGE_SIZE));
+    const homeSafePage = Math.min(currentPage, homeTotalPages);
+    const paginatedHomeServices = filteredHomeServices.slice(
+      (homeSafePage - 1) * PAGE_SIZE,
+      homeSafePage * PAGE_SIZE
+    );
 
     return (
       <div className="landing-backdrop">
@@ -1107,8 +1167,9 @@ export default function App() {
               Aucune annonce ne correspond à vos critères de recherche.
             </p>
           ) : (
-            <div className="home-listings-grid">
-              {filteredHomeServices.map((service) => {
+            <>
+              <div className="home-listings-grid">
+                {paginatedHomeServices.map((service) => {
                 const isPub = session?.username && service.publisherUsername === session.username;
                 const busy = actionId === service.id;
                 const photos = service.photoUrls || [];
@@ -1213,7 +1274,9 @@ export default function App() {
                   </article>
                 );
               })}
-            </div>
+              </div>
+              {renderPagination(filteredHomeServices.length, homeSafePage, homeTotalPages)}
+            </>
           )}
         </section>
 
@@ -1852,6 +1915,12 @@ export default function App() {
     }
     return true;
   });
+  const spaceTotalPages = Math.max(1, Math.ceil(visibleServices.length / PAGE_SIZE));
+  const spaceSafePage = Math.min(currentPage, spaceTotalPages);
+  const paginatedVisibleServices = visibleServices.slice(
+    (spaceSafePage - 1) * PAGE_SIZE,
+    spaceSafePage * PAGE_SIZE
+  );
 
   return (
     <div className="page">
@@ -2392,8 +2461,9 @@ export default function App() {
                   : 'Aucune annonce ne correspond à vos critères.'}
               </p>
             ) : (
-              <div className="service-list">
-                {visibleServices.map((service) => {
+              <>
+                <div className="service-list">
+                  {paginatedVisibleServices.map((service) => {
                   const isPublisher = myUsername && service.publisherUsername === myUsername;
                   const isClient = myUsername && service.clientUsername === myUsername;
                   const busy = actionId === service.id;
@@ -2563,7 +2633,9 @@ export default function App() {
                     </article>
                   );
                 })}
-              </div>
+                </div>
+                {renderPagination(visibleServices.length, spaceSafePage, spaceTotalPages)}
+              </>
             )}
           </>
         )}
