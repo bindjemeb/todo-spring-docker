@@ -100,6 +100,10 @@ docker logs todo-caddy --tail 100 -f
 # Lancer une sauvegarde PostgreSQL manuelle
 sudo bash /opt/services-hub/deploy/ovh/backup-db.sh
 
+# Accéder à PostgreSQL depuis DBeaver / pgAdmin sur votre PC via tunnel SSH (port 5432 fermé sur Internet)
+ssh -L 5433:127.0.0.1:5432 ubuntu@<IP_DE_VOTRE_VPS_OVH>
+# Puis dans DBeaver/pgAdmin : hôte=localhost, port=5433, base=tododb, user=postgres, mot de passe=.env.ovh
+
 # Restaurer une sauvegarde PostgreSQL
 gunzip -c /opt/backups/services-hub/tododb_YYYYMMDD_HHMMSS.sql.gz \
   | docker exec -i todo-postgres psql -U postgres -d tododb
