@@ -5,3 +5,6 @@ target/
 .DS_Store
 frontend/node_modules/
 frontend/dist/
+.env
+.env.ovh
+deploy/ovh/.env.ovh
