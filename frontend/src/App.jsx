@@ -35,6 +35,7 @@ const PAYMENT_STATUS_LABELS = {
   PENDING: 'En attente',
   FAILED: 'Échoué',
   CANCELED: 'Annulé',
+  REFUNDED: 'Remboursé',
 };
 
 const PAYMENT_PROVIDER_LABELS = {
@@ -239,6 +240,7 @@ export default function App() {
   const [demoFlwMethod, setDemoFlwMethod] = useState('Orange Money');
   const [demoCheckout, setDemoCheckout] = useState(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentActionId, setPaymentActionId] = useState(null);
   const [myPayments, setMyPayments] = useState([]);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [adminRevenue, setAdminRevenue] = useState(null);
@@ -759,6 +761,92 @@ export default function App() {
     }
   }
 
+  async function dismissDemoCheckout() {
+    if (!demoCheckout) return;
+    const txId = demoCheckout.transactionId;
+    setDemoCheckout(null);
+    if (session?.token && txId) {
+      fetch(`${PAYMENTS_API}/${txId}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+      })
+        .then(() => {
+          if (activeTab === 'payments') loadMyPayments();
+          if (activeTab === 'admin' && isAdmin) loadAdminPayments();
+        })
+        .catch(() => {});
+    }
+  }
+
+  async function handleCancelPayment(txId) {
+    if (!session?.token) return;
+    try {
+      setPaymentActionId(txId);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/${txId}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible d'annuler ce paiement."));
+        return;
+      }
+      setPaymentBanner(`Paiement #${txId} annulé.`);
+      if (activeTab === 'payments') loadMyPayments();
+      if (activeTab === 'admin' && isAdmin) {
+        loadAdminPayments();
+        loadAdminRevenue();
+      }
+    } catch {
+      setError("Erreur réseau lors de l'annulation du paiement.");
+    } finally {
+      setPaymentActionId(null);
+    }
+  }
+
+  async function handleRefundPayment(tx) {
+    if (!session?.token || !isAdmin) return;
+    const effectText =
+      tx.type === 'SERVICE_BOOKING'
+        ? "la réservation sera libérée si le service n'est pas encore terminé"
+        : tx.type === 'BOOST_LISTING'
+        ? 'le boost « À la une » sera retiré de l’annonce'
+        : 'le statut Compte Pro sera révoqué pour cet utilisateur';
+    const confirmed = window.confirm(
+      `Confirmer le remboursement du paiement #${tx.id} (${formatCents(tx.amountCents)}) ?\n\nConséquence : ${effectText}.`
+    );
+    if (!confirmed) return;
+
+    try {
+      setPaymentActionId(tx.id);
+      setError('');
+      const res = await fetch(`${PAYMENTS_API}/admin/${tx.id}/refund`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          reason: `Remboursé par l'administrateur (@${session.username})`,
+        }),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, 'Impossible de rembourser ce paiement.'));
+        return;
+      }
+      setPaymentBanner(
+        `Paiement #${tx.id} (${formatCents(tx.amountCents)}) remboursé avec succès.`
+      );
+      await refreshMe();
+      loadServices();
+      loadAdminUsers();
+      loadAdminRevenue();
+      loadAdminPayments();
+      if (activeTab === 'payments') loadMyPayments();
+    } catch {
+      setError('Erreur réseau lors du remboursement du paiement.');
+    } finally {
+      setPaymentActionId(null);
+    }
+  }
+
   function renderDemoCheckoutModal() {
     // Étape 1 : Choix du partenaire de paiement (Stripe ou Flutterwave)
     if (pendingCheckout && !demoCheckout) {
@@ -895,7 +983,7 @@ export default function App() {
       <div
         className="modal-backdrop"
         onClick={() => {
-          if (!paymentBusy) setDemoCheckout(null);
+          if (!paymentBusy) dismissDemoCheckout();
         }}
       >
         <div className="stripe-modal" onClick={(e) => e.stopPropagation()}>
@@ -910,7 +998,7 @@ export default function App() {
               type="button"
               className="stripe-modal-close"
               disabled={paymentBusy}
-              onClick={() => setDemoCheckout(null)}
+              onClick={dismissDemoCheckout}
               aria-label="Fermer"
             >
               ×
@@ -984,7 +1072,7 @@ export default function App() {
               type="button"
               className="logout-btn"
               disabled={paymentBusy}
-              onClick={() => setDemoCheckout(null)}
+              onClick={dismissDemoCheckout}
             >
               Annuler
             </button>
@@ -3722,36 +3810,61 @@ export default function App() {
                       <th>Montant</th>
                       <th>Statut</th>
                       <th>Mode</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {myPayments.map((tx) => (
-                      <tr key={tx.id}>
-                        <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
-                        <td>
-                          <span
-                            className={`provider-badge ${
-                              tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
-                            }`}
-                          >
-                            {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
-                          </span>
-                        </td>
-                        <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
-                        <td>{tx.description}</td>
-                        <td>
-                          <strong>{formatCents(tx.amountCents)}</strong>
-                        </td>
-                        <td>
-                          <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
-                            {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="mode-pill">{tx.mode}</span>
-                        </td>
-                      </tr>
-                    ))}
+                    {myPayments.map((tx) => {
+                      const txBusy = paymentActionId === tx.id;
+                      return (
+                        <tr key={tx.id}>
+                          <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                          <td>
+                            <span
+                              className={`provider-badge ${
+                                tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                              }`}
+                            >
+                              {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                            </span>
+                          </td>
+                          <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
+                          <td>{tx.description}</td>
+                          <td>
+                            <strong>{formatCents(tx.amountCents)}</strong>
+                          </td>
+                          <td>
+                            <span
+                              className={`pay-status pay-${(tx.status || '').toLowerCase()}`}
+                              title={tx.cancelReason || ''}
+                            >
+                              {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="mode-pill">{tx.mode}</span>
+                          </td>
+                          <td>
+                            {tx.status === 'PENDING' ? (
+                              <button
+                                type="button"
+                                className="cancel-pay-btn"
+                                disabled={txBusy}
+                                onClick={() => handleCancelPayment(tx.id)}
+                              >
+                                {txBusy ? '...' : 'Annuler'}
+                              </button>
+                            ) : tx.status === 'REFUNDED' && tx.refundedAt ? (
+                              <span className="party-sub">
+                                Remboursé le {formatShortDate(tx.refundedAt)}
+                              </span>
+                            ) : (
+                              <span className="party-sub">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3872,8 +3985,9 @@ export default function App() {
                       <option value="ALL">Tous statuts</option>
                       <option value="PAID">Payé</option>
                       <option value="PENDING">En attente</option>
-                      <option value="FAILED">Échoué</option>
+                      <option value="REFUNDED">Remboursé</option>
                       <option value="CANCELED">Annulé</option>
+                      <option value="FAILED">Échoué</option>
                     </select>
                   </div>
 
@@ -3896,11 +4010,13 @@ export default function App() {
                               <th>Montant</th>
                               <th>Part plateforme</th>
                               <th>Statut</th>
+                              <th>Action</th>
                             </tr>
                           </thead>
                           <tbody>
                             {adminPayments.content.map((tx) => {
                               const isPlatformPayee = tx.payeeUsername === 'platform';
+                              const txBusy = paymentActionId === tx.id;
                               return (
                                 <tr key={tx.id}>
                                   <td>#{tx.id}</td>
@@ -3949,9 +4065,39 @@ export default function App() {
                                     <strong>{formatCents(tx.platformFeeCents)}</strong>
                                   </td>
                                   <td>
-                                    <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
+                                    <span
+                                      className={`pay-status pay-${(tx.status || '').toLowerCase()}`}
+                                      title={tx.cancelReason || ''}
+                                    >
                                       {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
                                     </span>
+                                  </td>
+                                  <td>
+                                    {tx.status === 'PENDING' ? (
+                                      <button
+                                        type="button"
+                                        className="cancel-pay-btn"
+                                        disabled={txBusy}
+                                        onClick={() => handleCancelPayment(tx.id)}
+                                      >
+                                        {txBusy ? '...' : 'Annuler'}
+                                      </button>
+                                    ) : tx.status === 'PAID' ? (
+                                      <button
+                                        type="button"
+                                        className="refund-pay-btn"
+                                        disabled={txBusy}
+                                        onClick={() => handleRefundPayment(tx)}
+                                      >
+                                        {txBusy ? '...' : '↩ Rembourser'}
+                                      </button>
+                                    ) : tx.status === 'REFUNDED' && tx.refundedAt ? (
+                                      <span className="party-sub" title={tx.cancelReason || ''}>
+                                        {formatShortDate(tx.refundedAt)}
+                                      </span>
+                                    ) : (
+                                      <span className="party-sub">—</span>
+                                    )}
                                   </td>
                                 </tr>
                               );

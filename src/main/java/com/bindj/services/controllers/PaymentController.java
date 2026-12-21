@@ -60,7 +60,9 @@ public class PaymentController {
             String mode,
             String description,
             Instant createdAt,
-            Instant paidAt
+            Instant paidAt,
+            Instant refundedAt,
+            String cancelReason
     ) {
         public static PaymentDto from(PaymentTransaction tx) {
             boolean isBooking = tx.getType() == PaymentType.SERVICE_BOOKING
@@ -92,10 +94,14 @@ public class PaymentController {
                     tx.getMode(),
                     tx.getDescription(),
                     tx.getCreatedAt(),
-                    tx.getPaidAt()
+                    tx.getPaidAt(),
+                    tx.getRefundedAt(),
+                    tx.getCancelReason()
             );
         }
     }
+
+    public record RefundRequest(String reason) {}
 
     public record PagedPaymentsDto(
             List<PaymentDto> content,
@@ -218,6 +224,30 @@ public class PaymentController {
     ) {
         paymentService.handleFlutterwaveWebhook(payload, verifHash);
         return ResponseEntity.ok(Map.of("received", true));
+    }
+
+    @PostMapping("/{transactionId}/cancel")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Annuler un paiement en attente (PENDING) — Payeur ou ADMIN")
+    public PaymentDto cancelPending(
+            @PathVariable Long transactionId,
+            Authentication authentication
+    ) {
+        AppUser user = (AppUser) authentication.getPrincipal();
+        return PaymentDto.from(paymentService.cancelPendingTransaction(transactionId, user));
+    }
+
+    @PostMapping("/admin/{transactionId}/refund")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Rembourser un paiement encaissé (PAID -> REFUNDED) et annuler ses effets (ADMIN uniquement)")
+    public PaymentDto refundPaid(
+            @PathVariable Long transactionId,
+            @RequestBody(required = false) RefundRequest req,
+            Authentication authentication
+    ) {
+        AppUser admin = (AppUser) authentication.getPrincipal();
+        String reason = req != null ? req.reason() : null;
+        return PaymentDto.from(paymentService.refundPaidTransaction(transactionId, admin, reason));
     }
 
     @GetMapping("/my-history")

@@ -430,6 +430,10 @@ public class StripePaymentService {
                 throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
                         "Le paiement Flutterwave n'est pas confirmé (" + flwStatus + ").");
             }
+            String flwId = data.path("id").asText();
+            if (flwId != null && !flwId.isBlank()) {
+                tx.setProviderPaymentId(flwId);
+            }
             return fulfillTransaction(tx);
         } catch (ResponseStatusException e) {
             throw e;
@@ -456,7 +460,13 @@ public class StripePaymentService {
             if ("charge.completed".equalsIgnoreCase(event)
                     && "successful".equalsIgnoreCase(data.path("status").asText())) {
                 String txRef = data.path("tx_ref").asText();
-                txRepository.findByStripeSessionId(txRef).ifPresent(this::fulfillTransaction);
+                String flwId = data.path("id").asText();
+                txRepository.findByStripeSessionId(txRef).ifPresent(tx -> {
+                    if (flwId != null && !flwId.isBlank()) {
+                        tx.setProviderPaymentId(flwId);
+                    }
+                    fulfillTransaction(tx);
+                });
             }
         } catch (Exception e) {
             log.error("[EXCEPTION][FLUTTERWAVE_WEBHOOK] Impossible de traiter le webhook Flutterwave", e);
@@ -498,6 +508,10 @@ public class StripePaymentService {
             if (!"paid".equalsIgnoreCase(paymentStatus)) {
                 throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, "Le paiement Stripe n'est pas encore confirmé (" + paymentStatus + ").");
             }
+            String paymentIntent = json.path("payment_intent").asText();
+            if (paymentIntent != null && !paymentIntent.isBlank()) {
+                tx.setProviderPaymentId(paymentIntent);
+            }
             return fulfillTransaction(tx);
         } catch (ResponseStatusException e) {
             throw e;
@@ -517,12 +531,193 @@ public class StripePaymentService {
             JsonNode event = objectMapper.readTree(payload);
             String eventType = event.path("type").asText();
             if ("checkout.session.completed".equals(eventType)) {
-                String sessionId = event.path("data").path("object").path("id").asText();
-                txRepository.findByStripeSessionId(sessionId).ifPresent(this::fulfillTransaction);
+                JsonNode obj = event.path("data").path("object");
+                String sessionId = obj.path("id").asText();
+                String paymentIntent = obj.path("payment_intent").asText();
+                txRepository.findByStripeSessionId(sessionId).ifPresent(tx -> {
+                    if (paymentIntent != null && !paymentIntent.isBlank()) {
+                        tx.setProviderPaymentId(paymentIntent);
+                    }
+                    fulfillTransaction(tx);
+                });
             }
         } catch (Exception e) {
             log.error("[EXCEPTION][STRIPE_WEBHOOK] Impossible de traiter le webhook Stripe", e);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook Stripe invalide.");
+        }
+    }
+
+    @Transactional
+    public PaymentTransaction cancelPendingTransaction(Long transactionId, AppUser currentUser) {
+        PaymentTransaction tx = txRepository.findById(transactionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction introuvable."));
+
+        boolean isAdmin = currentUser.getRole() == Role.ADMIN;
+        if (!isAdmin && !tx.getUser().getId().equals(currentUser.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous ne pouvez annuler que vos propres paiements en attente.");
+        }
+        if (tx.getStatus() == PaymentStatus.CANCELED) {
+            return tx;
+        }
+        if (tx.getStatus() != PaymentStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Seul un paiement en attente (PENDING) peut être annulé directement. Pour un paiement encaissé, utilisez le remboursement Admin.");
+        }
+
+        tx.setStatus(PaymentStatus.CANCELED);
+        tx.setCancelReason("Annulé par @" + currentUser.getUsername());
+        log.info("[PAYMENT][CANCELED] Transaction id={} annulée par user={}", tx.getId(), currentUser.getUsername());
+        return txRepository.save(tx);
+    }
+
+    @Transactional
+    public PaymentTransaction refundPaidTransaction(Long transactionId, AppUser adminUser, String reason) {
+        if (adminUser.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Seul l'administrateur peut rembourser un paiement encaissé.");
+        }
+
+        PaymentTransaction tx = txRepository.findById(transactionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction introuvable."));
+
+        if (tx.getStatus() == PaymentStatus.REFUNDED) {
+            return tx;
+        }
+        if (tx.getStatus() != PaymentStatus.PAID) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Seul un paiement déjà encaissé (PAID) peut être remboursé.");
+        }
+
+        // Appel API de remboursement réel si la transaction n'était pas en mode DEMO
+        if ("STRIPE".equalsIgnoreCase(tx.getMode()) && isStripeConfigured()) {
+            triggerStripeRefund(tx);
+        } else if ("FLUTTERWAVE".equalsIgnoreCase(tx.getMode()) && isFlutterwaveConfigured()) {
+            triggerFlutterwaveRefund(tx);
+        }
+
+        // Réversion métier automatique (Réservation / Boost À la une / Compte Pro)
+        switch (tx.getType()) {
+            case SERVICE_BOOKING -> {
+                if (tx.getServiceListing() != null) {
+                    serviceRepository.findById(tx.getServiceListing().getId()).ifPresent(s -> {
+                        if (s.getStatus() == ServiceStatus.RESERVED
+                                && s.getClient() != null
+                                && s.getClient().getId().equals(tx.getUser().getId())) {
+                            s.setClient(null);
+                            s.setStatus(ServiceStatus.OPEN);
+                            serviceRepository.save(s);
+                            log.info("[PAYMENT][REFUND] Annonce #{} remise à OPEN suite au remboursement tx={}", s.getId(), tx.getId());
+                        }
+                    });
+                }
+            }
+            case BOOST_LISTING -> {
+                if (tx.getServiceListing() != null) {
+                    serviceRepository.findById(tx.getServiceListing().getId()).ifPresent(s -> {
+                        s.setFeaturedUntil(null);
+                        serviceRepository.save(s);
+                        log.info("[PAYMENT][REFUND] Boost À la une retiré sur annonce #{} suite au remboursement tx={}", s.getId(), tx.getId());
+                    });
+                }
+            }
+            case PRO_SUBSCRIPTION -> {
+                userRepository.findById(tx.getUser().getId()).ifPresent(u -> {
+                    if (u.getRole() != Role.ADMIN) {
+                        u.setProUntil(null);
+                        userRepository.save(u);
+                        log.info("[PAYMENT][REFUND] Compte Pro révoqué pour user={} suite au remboursement tx={}", u.getUsername(), tx.getId());
+                    }
+                });
+            }
+        }
+
+        String finalReason = (reason != null && !reason.isBlank())
+                ? reason.trim()
+                : "Remboursé par l'administrateur @" + adminUser.getUsername();
+        if (finalReason.length() > 250) {
+            finalReason = finalReason.substring(0, 250);
+        }
+
+        tx.setStatus(PaymentStatus.REFUNDED);
+        tx.setRefundedAt(Instant.now());
+        tx.setCancelReason(finalReason);
+        log.info("[PAYMENT][REFUNDED] Transaction id={} remboursée ({}c) par admin={} motif={}",
+                tx.getId(), tx.getAmountCents(), adminUser.getUsername(), finalReason);
+        return txRepository.save(tx);
+    }
+
+    private void triggerStripeRefund(PaymentTransaction tx) {
+        try {
+            String paymentIntent = tx.getProviderPaymentId();
+            if ((paymentIntent == null || paymentIntent.isBlank()) && tx.getStripeSessionId() != null) {
+                HttpRequest getReq = HttpRequest.newBuilder()
+                        .uri(URI.create("https://api.stripe.com/v1/checkout/sessions/"
+                                + URLEncoder.encode(tx.getStripeSessionId(), StandardCharsets.UTF_8)))
+                        .timeout(Duration.ofSeconds(15))
+                        .header("Authorization", "Bearer " + stripeSecretKey)
+                        .GET()
+                        .build();
+                HttpResponse<String> getRes = httpClient.send(getReq, HttpResponse.BodyHandlers.ofString());
+                if (getRes.statusCode() >= 200 && getRes.statusCode() < 300) {
+                    paymentIntent = objectMapper.readTree(getRes.body()).path("payment_intent").asText();
+                    tx.setProviderPaymentId(paymentIntent);
+                }
+            }
+            if (paymentIntent == null || paymentIntent.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "Impossible de retrouver le payment_intent Stripe pour rembourser cette transaction.");
+            }
+
+            String formBody = buildFormBody(Map.of("payment_intent", paymentIntent));
+            HttpRequest refundReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.stripe.com/v1/refunds"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + stripeSecretKey)
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(formBody))
+                    .build();
+
+            HttpResponse<String> refundRes = httpClient.send(refundReq, HttpResponse.BodyHandlers.ofString());
+            if (refundRes.statusCode() < 200 || refundRes.statusCode() >= 300) {
+                log.error("[EXCEPTION][STRIPE_REFUND] HTTP {} body={}", refundRes.statusCode(), refundRes.body());
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erreur Stripe lors du remboursement.");
+            }
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("[EXCEPTION][STRIPE_REFUND] Échec appel remboursement Stripe", e);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Impossible de joindre l'API Stripe pour le remboursement.");
+        }
+    }
+
+    private void triggerFlutterwaveRefund(PaymentTransaction tx) {
+        String flwId = tx.getProviderPaymentId();
+        if (flwId == null || flwId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "Identifiant transaction Flutterwave manquant pour effectuer le remboursement automatique.");
+        }
+        try {
+            String jsonBody = objectMapper.writeValueAsString(Map.of(
+                    "amount", BigDecimal.valueOf(tx.getAmountCents(), 2)
+            ));
+            HttpRequest refundReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.flutterwave.com/v3/transactions/"
+                            + URLEncoder.encode(flwId, StandardCharsets.UTF_8) + "/refund"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + flutterwaveSecretKey)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+
+            HttpResponse<String> refundRes = httpClient.send(refundReq, HttpResponse.BodyHandlers.ofString());
+            if (refundRes.statusCode() < 200 || refundRes.statusCode() >= 300) {
+                log.error("[EXCEPTION][FLUTTERWAVE_REFUND] HTTP {} body={}", refundRes.statusCode(), refundRes.body());
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erreur Flutterwave lors du remboursement.");
+            }
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("[EXCEPTION][FLUTTERWAVE_REFUND] Échec appel remboursement Flutterwave", e);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Impossible de joindre l'API Flutterwave pour le remboursement.");
         }
     }
 

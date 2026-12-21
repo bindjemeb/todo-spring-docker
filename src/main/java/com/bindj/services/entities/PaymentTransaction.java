@@ -53,6 +53,9 @@ public class PaymentTransaction {
     @Column(unique = true, length = 180)
     private String stripeSessionId;
 
+    @Column(length = 120)
+    private String providerPaymentId;
+
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private PaymentProvider provider = PaymentProvider.STRIPE;
@@ -68,6 +71,12 @@ public class PaymentTransaction {
 
     @Column
     private Instant paidAt;
+
+    @Column
+    private Instant refundedAt;
+
+    @Column(length = 255)
+    private String cancelReason;
 
     public PaymentTransaction() {
     }
@@ -140,6 +149,14 @@ public class PaymentTransaction {
         this.stripeSessionId = stripeSessionId;
     }
 
+    public String getProviderPaymentId() {
+        return providerPaymentId;
+    }
+
+    public void setProviderPaymentId(String providerPaymentId) {
+        this.providerPaymentId = providerPaymentId;
+    }
+
     public PaymentProvider getProvider() {
         return provider != null ? provider : PaymentProvider.STRIPE;
     }
@@ -178,5 +195,21 @@ public class PaymentTransaction {
 
     public void setPaidAt(Instant paidAt) {
         this.paidAt = paidAt;
+    }
+
+    public Instant getRefundedAt() {
+        return refundedAt;
+    }
+
+    public void setRefundedAt(Instant refundedAt) {
+        this.refundedAt = refundedAt;
+    }
+
+    public String getCancelReason() {
+        return cancelReason;
+    }
+
+    public void setCancelReason(String cancelReason) {
+        this.cancelReason = cancelReason;
     }
 }
