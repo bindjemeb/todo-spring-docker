@@ -3,6 +3,8 @@ package com.bindj.services.security;
 import com.bindj.services.enums.Role;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +20,7 @@ import java.util.Optional;
 @Service
 public class JwtService {
 
+    private static final Logger log = LogManager.getLogger(JwtService.class);
     private static final String HMAC_ALG = "HmacSHA256";
     private static final Base64.Encoder BASE64_URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder BASE64_URL_DECODER = Base64.getUrlDecoder();
@@ -55,6 +58,7 @@ public class JwtService {
 
             return signingInput + "." + signature;
         } catch (Exception e) {
+            log.error("[EXCEPTION][JWT_GENERATE] Erreur lors de la génération du token JWT pour user={}", username, e);
             throw new IllegalStateException("Erreur lors de la génération du token JWT", e);
         }
     }
@@ -93,6 +97,7 @@ public class JwtService {
 
             return Optional.of(username);
         } catch (Exception e) {
+            log.error("[EXCEPTION][JWT_VALIDATE] Token JWT invalide ou corrompu : {}", e.getMessage());
             return Optional.empty();
         }
     }

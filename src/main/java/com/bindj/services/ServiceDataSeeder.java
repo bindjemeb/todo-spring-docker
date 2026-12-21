@@ -10,6 +10,8 @@ import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.CategoryRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
@@ -30,6 +32,8 @@ import java.util.Set;
 @Component
 @Order(30)
 public class ServiceDataSeeder implements CommandLineRunner {
+
+    private static final Logger log = LogManager.getLogger(ServiceDataSeeder.class);
 
     private static final Set<String> LEGACY_GENERIC_PHOTOS = Set.of(
             "bricolage.jpg",
@@ -217,8 +221,9 @@ public class ServiceDataSeeder implements CommandLineRunner {
         try {
             byte[] bytes = resource.getContentAsByteArray();
             photoRepository.save(new ServicePhoto("image/jpeg", fileName, bytes, listing));
-        } catch (IOException ignored) {
-            // ignore missing resource
+        } catch (IOException e) {
+            log.error("[EXCEPTION][SEED_PHOTO] Impossible de charger la photo {} pour l'annonce {}",
+                    fileName, listing.getTitle(), e);
         }
     }
 

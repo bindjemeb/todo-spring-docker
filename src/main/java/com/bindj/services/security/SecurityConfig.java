@@ -1,6 +1,8 @@
 package com.bindj.services.security;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -25,6 +27,8 @@ import java.util.List;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    private static final Logger log = LogManager.getLogger(SecurityConfig.class);
+
     private final JwtAuthFilter jwtAuthFilter;
     private final RequestLoggingFilter requestLoggingFilter;
 
@@ -41,12 +45,16 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, res, e) -> {
+                            log.error("[EXCEPTION][AUTH_REQUIRED] {} {} | detail={}",
+                                    req.getMethod(), req.getRequestURI(), e.getMessage());
                             res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                             res.setCharacterEncoding(StandardCharsets.UTF_8.name());
                             res.setContentType(MediaType.APPLICATION_JSON_VALUE);
                             res.getWriter().write("{\"message\":\"Authentification requise\"}");
                         })
                         .accessDeniedHandler((req, res, e) -> {
+                            log.error("[EXCEPTION][FORBIDDEN] {} {} | detail={}",
+                                    req.getMethod(), req.getRequestURI(), e.getMessage());
                             res.setStatus(HttpServletResponse.SC_FORBIDDEN);
                             res.setCharacterEncoding(StandardCharsets.UTF_8.name());
                             res.setContentType(MediaType.APPLICATION_JSON_VALUE);
