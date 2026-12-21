@@ -67,6 +67,21 @@ services:
     depends_on:
       - loki
 
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: todo-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - app
+
   grafana:
     image: grafana/grafana:11.2.2
     container_name: todo-grafana
@@ -83,8 +98,10 @@ services:
       - grafana_data:/var/lib/grafana
     depends_on:
       - loki
+      - prometheus
 
 volumes:
   postgres_data:
   loki_data:
+  prometheus_data:
   grafana_data:

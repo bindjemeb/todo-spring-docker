@@ -1124,6 +1124,22 @@ export default function App() {
                 >
                   Grafana Logs ↗
                 </a>
+                <a
+                  href="http://localhost:3001/d/services-hub-metrics"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Métriques ↗
+                </a>
+                <a
+                  href="http://localhost:9090"
+                  className="nav-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Prometheus ↗
+                </a>
               </>
             )}
             {session?.token ? (
@@ -2068,6 +2084,22 @@ export default function App() {
                   rel="noreferrer"
                 >
                   Grafana Logs ↗
+                </a>
+                <a
+                  className="swagger-link"
+                  href="http://localhost:3001/d/services-hub-metrics"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Métriques ↗
+                </a>
+                <a
+                  className="swagger-link"
+                  href="http://localhost:9090"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Prometheus ↗
                 </a>
               </>
             )}

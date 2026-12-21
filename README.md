@@ -15,14 +15,15 @@ docker compose up -d --build --force-recreate
 - **Page de présentation & Catalogue React** : `http://localhost:3000`
 - **Page de connexion** : `http://localhost:3000/connexion`
 - **Interface Swagger UI (ADMIN uniquement)** : `http://localhost:3000/swagger-ui.html`
-- **Grafana (Logs centralisés Loki + Alloy)** : `http://localhost:3001` *(identifiants : `admin` / `admin`)*
+- **Grafana (Logs & Métriques)** : `http://localhost:3001` *(identifiants : `admin` / `admin`)*
+- **Prometheus (Métriques Spring Boot Actuator)** : `http://localhost:9090`
 - **Interface Grafana Alloy (pipeline de collecte)** : `http://localhost:12345`
 - **API Services** : `http://localhost:8080/api/services`
 
-## Logs centralisés avec Grafana + Loki + Grafana Alloy
+## Observabilité : Grafana + Loki + Alloy + Prometheus
 
-Les logs des conteneurs **Spring Boot (`app`)**, **React/Nginx (`frontend`)** et **PostgreSQL (`db`)** sont collectés automatiquement par **Grafana Alloy**, indexés par **Loki** et visualisables dans **Grafana** (`http://localhost:3001`) :
-- Un dashboard **« Services Hub — Logs & Requêtes »** est chargé automatiquement dès la connexion.
+- **Logs (Loki + Grafana Alloy)** : les logs de **Spring Boot (`app`)**, **React/Nginx (`frontend`)** et **PostgreSQL (`db`)** sont collectés automatiquement par **Grafana Alloy** et consultables dans le dashboard **« Services Hub — Logs & Requêtes »** (`http://localhost:3001/d/services-hub-logs`).
+- **Métriques (Prometheus + Micrometer)** : Prometheus scrape `/actuator/prometheus` toutes les 5 s ; le dashboard **« Services Hub — Métriques JVM & API (Prometheus) »** (`http://localhost:3001/d/services-hub-metrics`) affiche le statut Spring Boot, les requêtes/s par endpoint, la latence, la mémoire JVM Heap, le CPU, les threads et les connexions PostgreSQL HikariCP.
 - Exemples de requêtes LogQL dans **Explore → Loki** :
   - `{service="app"} |= "[HTTP]"` — toutes les requêtes API Spring Boot (méthode, statut, durée, utilisateur)
   - `{service="app"} |~ "ERROR|WARN"` — erreurs et avertissements Spring Boot
