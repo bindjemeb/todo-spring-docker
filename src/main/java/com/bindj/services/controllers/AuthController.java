@@ -242,6 +242,16 @@ public class AuthController {
         response.addHeader(HttpHeaders.SET_COOKIE, expired.toString());
     }
 
+    @PostMapping("/sync-cookie")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Resynchroniser le cookie JWT HttpOnly avec la session active (ex. retour sur compte Admin)")
+    public void syncCookie(Authentication authentication, HttpServletResponse response) {
+        AppUser user = (AppUser) authentication.getPrincipal();
+        String freshToken = jwtService.generateToken(user.getUsername(), user.getRole());
+        addJwtCookie(response, freshToken);
+    }
+
     private void addJwtCookie(HttpServletResponse response, String token) {
         ResponseCookie cookie = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, token)
                 .httpOnly(true)

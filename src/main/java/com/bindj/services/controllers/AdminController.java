@@ -10,23 +10,32 @@ import com.bindj.services.repositories.ServiceListingRepository;
 import com.bindj.services.repositories.ServicePhotoRepository;
 import com.bindj.services.repositories.ServiceReviewRepository;
 import com.bindj.services.repositories.TransactionMessageRepository;
+import com.bindj.services.security.JwtAuthFilter;
+import com.bindj.services.security.JwtService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -36,12 +45,15 @@ import java.util.List;
 @SecurityRequirement(name = "bearerAuth")
 public class AdminController {
 
+    private static final Logger log = LogManager.getLogger(AdminController.class);
+
     private final AppUserRepository userRepository;
     private final ServiceListingRepository serviceRepository;
     private final ServicePhotoRepository photoRepository;
     private final TransactionMessageRepository messageRepository;
     private final ServiceReviewRepository reviewRepository;
     private final PaymentTransactionRepository paymentRepository;
+    private final JwtService jwtService;
 
     public AdminController(
             AppUserRepository userRepository,
@@ -49,7 +61,8 @@ public class AdminController {
             ServicePhotoRepository photoRepository,
             TransactionMessageRepository messageRepository,
             ServiceReviewRepository reviewRepository,
-            PaymentTransactionRepository paymentRepository
+            PaymentTransactionRepository paymentRepository,
+            JwtService jwtService
     ) {
         this.userRepository = userRepository;
         this.serviceRepository = serviceRepository;
@@ -57,6 +70,7 @@ public class AdminController {
         this.messageRepository = messageRepository;
         this.reviewRepository = reviewRepository;
         this.paymentRepository = paymentRepository;
+        this.jwtService = jwtService;
     }
 
     public record UserSummary(
@@ -119,6 +133,51 @@ public class AdminController {
 
         target.setRole(req.role());
         return UserSummary.from(userRepository.save(target));
+    }
+
+    @PostMapping("/users/{id}/impersonate")
+    @Operation(summary = "Se connecter à la place d'un utilisateur (ADMIN uniquement)")
+    public AuthController.AuthResponse impersonateUser(
+            @PathVariable Long id,
+            Authentication authentication,
+            HttpServletResponse response
+    ) {
+        AppUser currentAdmin = (AppUser) authentication.getPrincipal();
+        if (currentAdmin.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Action réservée à l'administrateur.");
+        }
+
+        AppUser target = userRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+
+        if (currentAdmin.getId().equals(target.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vous êtes déjà connecté sur ce compte.");
+        }
+
+        String token = jwtService.generateToken(target.getUsername(), target.getRole());
+        ResponseCookie cookie = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, token)
+                .httpOnly(true)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(Duration.ofHours(24))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        log.info("[AUDIT][IMPERSONATE] Admin @{} s'est connecté en tant que @{} (role={})",
+                currentAdmin.getUsername(), target.getUsername(), target.getRole());
+
+        return new AuthController.AuthResponse(
+                token,
+                target.getUsername(),
+                target.getDisplayName(),
+                target.getEmail(),
+                target.getPhone(),
+                target.getCountry(),
+                target.getCountryCode(),
+                target.getRole(),
+                target.isPro(),
+                target.getProUntil()
+        );
     }
 
     @DeleteMapping("/users/{id}")

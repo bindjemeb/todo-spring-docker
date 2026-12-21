@@ -8,6 +8,7 @@ const REVIEWS_API = '/api/reviews';
 const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
+const ADMIN_RETURN_KEY = 'todo_admin_return_session';
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PAGE_SIZE = 15;
 const ADMIN_PAYMENTS_PAGE_SIZE = 20;
@@ -156,6 +157,15 @@ function loadStoredSession() {
   }
 }
 
+function loadAdminReturnSession() {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_RETURN_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 function parseRoute(pathname) {
   if (pathname === '/connexion') return { name: 'login', serviceId: null };
   if (pathname === '/inscription') return { name: 'register', serviceId: null };
@@ -168,6 +178,7 @@ function parseRoute(pathname) {
 
 export default function App() {
   const [session, setSession] = useState(loadStoredSession);
+  const [adminReturnSession, setAdminReturnSession] = useState(loadAdminReturnSession);
   const initialRoute = parseRoute(window.location.pathname);
   const [route, setRoute] = useState(initialRoute.name);
   const [detailServiceId, setDetailServiceId] = useState(initialRoute.serviceId);
@@ -344,9 +355,19 @@ export default function App() {
     return role === 'CLIENT' ? 'bookings' : 'announcements';
   }
 
+  function saveAdminReturnSession(nextAdminSession) {
+    setAdminReturnSession(nextAdminSession);
+    if (nextAdminSession) {
+      sessionStorage.setItem(ADMIN_RETURN_KEY, JSON.stringify(nextAdminSession));
+    } else {
+      sessionStorage.removeItem(ADMIN_RETURN_KEY);
+    }
+  }
+
   function handleLogout() {
     fetch(`${AUTH_API}/logout`, { method: 'POST' }).catch(() => {});
     saveSession(null);
+    saveAdminReturnSession(null);
     setActiveTab('announcements');
     setShowForm(false);
     setAdminUsers([]);
@@ -1921,6 +1942,97 @@ export default function App() {
     }
   }
 
+  async function handleAdminImpersonate(targetUser) {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminBusyId(targetUser.id);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users/${targetUser.id}/impersonate`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(
+          await extractErrorMessage(res, "Impossible de se connecter à la place de cet utilisateur.")
+        );
+        return;
+      }
+      const data = await res.json();
+      // Conserve la session Admin d'origine pour revenir en 1 clic
+      if (!adminReturnSession) {
+        saveAdminReturnSession(session);
+      }
+      const nextRole = data.role || 'CLIENT';
+      saveSession({
+        token: data.token,
+        username: data.username,
+        displayName: data.displayName || data.username,
+        email: data.email || '',
+        phone: data.phone || '',
+        country: data.country || 'France',
+        countryCode: data.countryCode || findCountry(null, data.country).code,
+        role: nextRole,
+        pro: Boolean(data.pro),
+        proUntil: data.proUntil || null,
+      });
+      setConversations([]);
+      setActiveConv(null);
+      setThreadMessages([]);
+      setMyPayments([]);
+      setShowForm(false);
+      setActiveTab(defaultTabForRole(nextRole));
+      setPaymentBanner(
+        `Vous êtes maintenant connecté en tant que ${data.displayName || data.username} (@${data.username}).`
+      );
+      navigate('services');
+    } catch {
+      setError("Erreur réseau lors du changement de compte utilisateur.");
+    } finally {
+      setAdminBusyId(null);
+    }
+  }
+
+  async function handleReturnToAdmin() {
+    if (!adminReturnSession?.token) return;
+    try {
+      setError('');
+      await fetch(`${AUTH_API}/sync-cookie`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminReturnSession.token}` },
+      }).catch(() => {});
+      const restored = adminReturnSession;
+      saveAdminReturnSession(null);
+      saveSession(restored);
+      setConversations([]);
+      setActiveConv(null);
+      setThreadMessages([]);
+      setMyPayments([]);
+      setShowForm(false);
+      setActiveTab('admin');
+      setAdminSubTab('users');
+      setPaymentBanner(`Retour sur votre compte Administrateur (@${restored.username}).`);
+      navigate('services');
+    } catch {
+      setError('Impossible de restaurer votre session administrateur.');
+    }
+  }
+
+  function renderImpersonationBanner() {
+    if (!adminReturnSession || !session?.token) return null;
+    return (
+      <div className="impersonation-bar" role="status">
+        <span>
+          🎭 Connecté à la place de <strong>{session.displayName}</strong> (@{session.username} ·{' '}
+          {ROLE_LABELS[session.role] || session.role}) — via Admin{' '}
+          <strong>@{adminReturnSession.username}</strong>
+        </span>
+        <button type="button" className="impersonation-return-btn" onClick={handleReturnToAdmin}>
+          ↩ Revenir au compte Admin (@{adminReturnSession.username})
+        </button>
+      </div>
+    );
+  }
+
   useEffect(() => {
     if (route === 'profile') {
       if (!session?.token) {
@@ -2085,6 +2197,7 @@ export default function App() {
 
     return (
       <div className="landing-backdrop">
+        {renderImpersonationBanner()}
         <div className="landing-page">
         <nav className="navbar">
           <a href="/" className="brand" onClick={(e) => handleNavClick(e, 'home')}>
@@ -2522,6 +2635,7 @@ export default function App() {
 
     return (
       <div className="page">
+        {renderImpersonationBanner()}
         <main className="card detail-card">
           <div className="detail-top-bar">
             <a href="/" className="back-link" onClick={(e) => handleNavClick(e, 'home')}>
@@ -3184,6 +3298,7 @@ export default function App() {
 
     return (
       <div className="page">
+        {renderImpersonationBanner()}
         <main className="card profile-card">
           <div className="profile-top-links">
             <a href="/services" className="back-link" onClick={(e) => handleNavClick(e, 'services')}>
@@ -3411,6 +3526,7 @@ export default function App() {
 
   return (
     <div className="page">
+      {renderImpersonationBanner()}
       <main className="card wide-card">
         <header className="header">
           <div>
@@ -4615,14 +4731,25 @@ export default function App() {
                                 </select>
                               </td>
                               <td>
-                                <button
-                                  type="button"
-                                  className="delete-btn"
-                                  disabled={busy || isSelf}
-                                  onClick={() => handleAdminDeleteUser(u.id)}
-                                >
-                                  Supprimer
-                                </button>
+                                <div className="admin-user-actions">
+                                  <button
+                                    type="button"
+                                    className="impersonate-btn"
+                                    disabled={busy || isSelf}
+                                    title={`Se connecter à la place de @${u.username}`}
+                                    onClick={() => handleAdminImpersonate(u)}
+                                  >
+                                    {busy ? '...' : '🎭 Se connecter'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="delete-btn"
+                                    disabled={busy || isSelf}
+                                    onClick={() => handleAdminDeleteUser(u.id)}
+                                  >
+                                    Supprimer
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );

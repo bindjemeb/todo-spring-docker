@@ -3323,3 +3323,67 @@ body {
   font-size: 0.95rem;
   color: #991b1b;
 }
+
+/* Impersonation Admin (Se connecter à la place d'un utilisateur) */
+.impersonation-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1050;
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 18px;
+  background: linear-gradient(90deg, #4c1d95 0%, #6d28d9 100%);
+  color: #ffffff;
+  font-size: 0.85rem;
+  box-shadow: 0 4px 14px rgba(76, 29, 149, 0.35);
+}
+
+.impersonation-return-btn {
+  padding: 6px 14px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #1f160a;
+  background: #fde68a;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.impersonation-return-btn:hover {
+  background: #fcd34d;
+}
+
+.admin-user-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.impersonate-btn {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #5b21b6;
+  background: #f5f3ff;
+  border: 1px solid #c4b5fd;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.impersonate-btn:hover:not(:disabled) {
+  background: #ede9fe;
+}
+
+.impersonate-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
