@@ -2961,3 +2961,49 @@ body {
   color: #92400e;
   background: #fef3c7;
 }
+
+/* Liste complète des paiements Admin (Payeur / Payé / Pagination 20) */
+.admin-all-payments {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-all-payments h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #0f172a;
+}
+
+.admin-pay-filter {
+  margin-bottom: 4px;
+}
+
+.party-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 120px;
+}
+
+.party-sub {
+  font-size: 0.74rem;
+  color: #64748b;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.platform-payee-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #1e3a8a;
+  background: #dbeafe;
+  border-radius: 999px;
+  white-space: nowrap;
+}

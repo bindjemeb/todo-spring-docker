@@ -10,6 +10,7 @@ const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PAGE_SIZE = 15;
+const ADMIN_PAYMENTS_PAGE_SIZE = 20;
 
 const STATUS_LABELS = {
   OPEN: 'Disponible',
@@ -241,6 +242,18 @@ export default function App() {
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [adminRevenue, setAdminRevenue] = useState(null);
   const [adminRevenueLoading, setAdminRevenueLoading] = useState(false);
+  const [adminPayments, setAdminPayments] = useState({
+    content: [],
+    page: 0,
+    size: ADMIN_PAYMENTS_PAGE_SIZE,
+    totalElements: 0,
+    totalPages: 1,
+  });
+  const [adminPaymentsPage, setAdminPaymentsPage] = useState(1);
+  const [adminPaymentsLoading, setAdminPaymentsLoading] = useState(false);
+  const [adminPaySearch, setAdminPaySearch] = useState('');
+  const [adminPayProviderFilter, setAdminPayProviderFilter] = useState('ALL');
+  const [adminPayStatusFilter, setAdminPayStatusFilter] = useState('ALL');
 
   // Reviews state (/services/:id)
   const [providerReviews, setProviderReviews] = useState(null);
@@ -310,6 +323,14 @@ export default function App() {
     setShowForm(false);
     setAdminUsers([]);
     setAdminRevenue(null);
+    setAdminPayments({
+      content: [],
+      page: 0,
+      size: ADMIN_PAYMENTS_PAGE_SIZE,
+      totalElements: 0,
+      totalPages: 1,
+    });
+    setAdminPaymentsPage(1);
     setMyPayments([]);
     setPendingCheckout(null);
     setDemoCheckout(null);
@@ -616,6 +637,35 @@ export default function App() {
     }
   }
 
+  async function loadAdminPayments(
+    pageNum = adminPaymentsPage,
+    searchText = adminPaySearch,
+    providerVal = adminPayProviderFilter,
+    statusVal = adminPayStatusFilter
+  ) {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminPaymentsLoading(true);
+      const params = new URLSearchParams();
+      params.set('page', String(Math.max(0, pageNum - 1)));
+      params.set('size', String(ADMIN_PAYMENTS_PAGE_SIZE));
+      if (searchText && searchText.trim()) params.set('search', searchText.trim());
+      if (providerVal && providerVal !== 'ALL') params.set('provider', providerVal);
+      if (statusVal && statusVal !== 'ALL') params.set('status', statusVal);
+
+      const res = await fetch(`${PAYMENTS_API}/admin/transactions?${params.toString()}`, {
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setAdminPayments(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAdminPaymentsLoading(false);
+    }
+  }
+
   function openPaymentPicker(endpoint, title, amountCents, isBooking = false) {
     if (!session?.token) {
       navigate('login');
@@ -699,6 +749,7 @@ export default function App() {
       if (activeTab === 'admin' && isAdmin) {
         loadAdminUsers();
         loadAdminRevenue();
+        loadAdminPayments();
       }
     } catch {
       setError('Erreur réseau lors de la confirmation du paiement.');
@@ -1254,6 +1305,25 @@ export default function App() {
       loadAdminRevenue();
     }
   }, [route, activeTab, isAdmin]);
+
+  useEffect(() => {
+    if (route === 'services' && activeTab === 'admin' && isAdmin) {
+      loadAdminPayments(
+        adminPaymentsPage,
+        adminPaySearch,
+        adminPayProviderFilter,
+        adminPayStatusFilter
+      );
+    }
+  }, [
+    route,
+    activeTab,
+    isAdmin,
+    adminPaymentsPage,
+    adminPaySearch,
+    adminPayProviderFilter,
+    adminPayStatusFilter,
+  ]);
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
@@ -3694,8 +3764,11 @@ export default function App() {
                 <button
                   type="button"
                   className="secondary-link"
-                  onClick={loadAdminRevenue}
-                  disabled={adminRevenueLoading}
+                  onClick={() => {
+                    loadAdminRevenue();
+                    loadAdminPayments();
+                  }}
+                  disabled={adminRevenueLoading || adminPaymentsLoading}
                 >
                   ↻ Actualiser
                 </button>
@@ -3703,75 +3776,203 @@ export default function App() {
               {adminRevenueLoading && !adminRevenue ? (
                 <p className="empty">Chargement des revenus...</p>
               ) : adminRevenue ? (
-                <>
-                  <div className="revenue-kpi-grid">
-                    <div className="revenue-kpi highlight">
-                      <span>Revenus plateforme</span>
-                      <strong>{formatCents(adminRevenue.totalPlatformRevenueCents)}</strong>
-                      <small>{adminRevenue.paidCount} paiements validés</small>
-                    </div>
-                    <div className="revenue-kpi">
-                      <span>Abonnements Pro</span>
-                      <strong>{formatCents(adminRevenue.proRevenueCents)}</strong>
-                      <small>{formatCents(paymentConfig.proPriceCents)} / 30j</small>
-                    </div>
-                    <div className="revenue-kpi">
-                      <span>Boosts « À la une »</span>
-                      <strong>{formatCents(adminRevenue.boostRevenueCents)}</strong>
-                      <small>{formatCents(paymentConfig.boostPriceCents)} / 7j</small>
-                    </div>
-                    <div className="revenue-kpi">
-                      <span>Commissions ({paymentConfig.commissionPercent}%)</span>
-                      <strong>{formatCents(adminRevenue.bookingCommissionCents)}</strong>
-                      <small>Volume brut : {formatCents(adminRevenue.totalGrossVolumeCents)}</small>
-                    </div>
+                <div className="revenue-kpi-grid">
+                  <div className="revenue-kpi highlight">
+                    <span>Revenus plateforme</span>
+                    <strong>{formatCents(adminRevenue.totalPlatformRevenueCents)}</strong>
+                    <small>{adminRevenue.paidCount} paiements validés</small>
                   </div>
-                  {adminRevenue.recentTransactions.length > 0 && (
-                    <div className="admin-table-wrap" style={{ marginTop: 12 }}>
+                  <div className="revenue-kpi">
+                    <span>Abonnements Pro</span>
+                    <strong>{formatCents(adminRevenue.proRevenueCents)}</strong>
+                    <small>{formatCents(paymentConfig.proPriceCents)} / 30j</small>
+                  </div>
+                  <div className="revenue-kpi">
+                    <span>Boosts « À la une »</span>
+                    <strong>{formatCents(adminRevenue.boostRevenueCents)}</strong>
+                    <small>{formatCents(paymentConfig.boostPriceCents)} / 7j</small>
+                  </div>
+                  <div className="revenue-kpi">
+                    <span>Commissions ({paymentConfig.commissionPercent}%)</span>
+                    <strong>{formatCents(adminRevenue.bookingCommissionCents)}</strong>
+                    <small>Volume brut : {formatCents(adminRevenue.totalGrossVolumeCents)}</small>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="admin-all-payments">
+                <div className="payments-head">
+                  <h3>📋 Tous les paiements ({adminPayments.totalElements})</h3>
+                </div>
+
+                <div className="filter-bar admin-pay-filter">
+                  <input
+                    type="text"
+                    className="search-input"
+                    value={adminPaySearch}
+                    onChange={(e) => {
+                      setAdminPaySearch(e.target.value);
+                      setAdminPaymentsPage(1);
+                    }}
+                    placeholder="Rechercher un payeur, un payé, une annonce..."
+                  />
+                  <select
+                    value={adminPayProviderFilter}
+                    onChange={(e) => {
+                      setAdminPayProviderFilter(e.target.value);
+                      setAdminPaymentsPage(1);
+                    }}
+                  >
+                    <option value="ALL">Tous partenaires</option>
+                    <option value="STRIPE">💳 Stripe</option>
+                    <option value="FLUTTERWAVE">🦋 Flutterwave</option>
+                  </select>
+                  <select
+                    value={adminPayStatusFilter}
+                    onChange={(e) => {
+                      setAdminPayStatusFilter(e.target.value);
+                      setAdminPaymentsPage(1);
+                    }}
+                  >
+                    <option value="ALL">Tous statuts</option>
+                    <option value="PAID">Payé</option>
+                    <option value="PENDING">En attente</option>
+                    <option value="FAILED">Échoué</option>
+                    <option value="CANCELED">Annulé</option>
+                  </select>
+                </div>
+
+                {adminPaymentsLoading ? (
+                  <p className="empty">Chargement de la liste des paiements...</p>
+                ) : adminPayments.content.length === 0 ? (
+                  <p className="empty">Aucun paiement ne correspond à vos critères.</p>
+                ) : (
+                  <>
+                    <div className="admin-table-wrap">
                       <table className="admin-table">
                         <thead>
                           <tr>
+                            <th>ID</th>
                             <th>Date</th>
-                            <th>Utilisateur</th>
+                            <th>Payeur</th>
+                            <th>Payé (Bénéficiaire)</th>
                             <th>Partenaire</th>
-                            <th>Type</th>
+                            <th>Type &amp; Motif</th>
                             <th>Montant</th>
                             <th>Part plateforme</th>
                             <th>Statut</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {adminRevenue.recentTransactions.map((tx) => (
-                            <tr key={tx.id}>
-                              <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
-                              <td>@{tx.username}</td>
-                              <td>
-                                <span
-                                  className={`provider-badge ${
-                                    tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
-                                  }`}
-                                >
-                                  {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
-                                </span>
-                              </td>
-                              <td>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</td>
-                              <td>{formatCents(tx.amountCents)}</td>
-                              <td>
-                                <strong>{formatCents(tx.platformFeeCents)}</strong>
-                              </td>
-                              <td>
-                                <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
-                                  {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
+                          {adminPayments.content.map((tx) => {
+                            const isPlatformPayee = tx.payeeUsername === 'platform';
+                            return (
+                              <tr key={tx.id}>
+                                <td>#{tx.id}</td>
+                                <td>{formatShortDate(tx.paidAt || tx.createdAt)}</td>
+                                <td>
+                                  <div className="party-cell">
+                                    <strong>{tx.displayName || tx.username}</strong>
+                                    <span className="party-sub">@{tx.username}</span>
+                                  </div>
+                                </td>
+                                <td>
+                                  {isPlatformPayee ? (
+                                    <span className="platform-payee-pill">
+                                      🏛️ {tx.payeeDisplayName || 'Services Hub (Plateforme)'}
+                                    </span>
+                                  ) : (
+                                    <div className="party-cell">
+                                      <strong>{tx.payeeDisplayName}</strong>
+                                      <span className="party-sub">
+                                        @{tx.payeeUsername} · net {formatCents(tx.payeeAmountCents)}
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span
+                                    className={`provider-badge ${
+                                      tx.provider === 'FLUTTERWAVE' ? 'flw' : 'stripe'
+                                    }`}
+                                  >
+                                    {PAYMENT_PROVIDER_LABELS[tx.provider] || '💳 Stripe'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div className="party-cell">
+                                    <strong>{PAYMENT_TYPE_LABELS[tx.type] || tx.type}</strong>
+                                    {tx.description && (
+                                      <span className="party-sub">{tx.description}</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td>
+                                  <strong>{formatCents(tx.amountCents)}</strong>
+                                </td>
+                                <td>
+                                  <strong>{formatCents(tx.platformFeeCents)}</strong>
+                                </td>
+                                <td>
+                                  <span className={`pay-status pay-${(tx.status || '').toLowerCase()}`}>
+                                    {PAYMENT_STATUS_LABELS[tx.status] || tx.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
-                  )}
-                </>
-              ) : null}
+
+                    {adminPayments.totalPages > 1 && (
+                      <nav className="pagination-bar" aria-label="Pagination des paiements">
+                        <span className="pagination-info">
+                          Paiements {adminPayments.page * adminPayments.size + 1}–
+                          {Math.min(
+                            (adminPayments.page + 1) * adminPayments.size,
+                            adminPayments.totalElements
+                          )}{' '}
+                          sur {adminPayments.totalElements} · Page {adminPayments.page + 1}/
+                          {adminPayments.totalPages} (20 / page)
+                        </span>
+                        <div className="pagination-controls">
+                          <button
+                            type="button"
+                            className="page-btn"
+                            disabled={adminPayments.page <= 0}
+                            onClick={() => setAdminPaymentsPage(adminPayments.page)}
+                          >
+                            ← Précédente
+                          </button>
+                          {Array.from({ length: adminPayments.totalPages }, (_, i) => i + 1).map(
+                            (p) => (
+                              <button
+                                type="button"
+                                key={p}
+                                className={`page-btn ${
+                                  p === adminPayments.page + 1 ? 'active' : ''
+                                }`}
+                                onClick={() => setAdminPaymentsPage(p)}
+                              >
+                                {p}
+                              </button>
+                            )
+                          )}
+                          <button
+                            type="button"
+                            className="page-btn"
+                            disabled={adminPayments.page + 1 >= adminPayments.totalPages}
+                            onClick={() => setAdminPaymentsPage(adminPayments.page + 2)}
+                          >
+                            Suivante →
+                          </button>
+                        </div>
+                      </nav>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
 
             <h2>Gestion des utilisateurs et des rôles</h2>

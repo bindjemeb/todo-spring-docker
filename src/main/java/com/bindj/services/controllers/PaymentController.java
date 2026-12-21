@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @RestController
@@ -45,6 +46,8 @@ public class PaymentController {
             Long id,
             String username,
             String displayName,
+            String payeeUsername,
+            String payeeDisplayName,
             Long serviceId,
             String serviceTitle,
             PaymentProvider provider,
@@ -52,6 +55,7 @@ public class PaymentController {
             PaymentStatus status,
             long amountCents,
             long platformFeeCents,
+            long payeeAmountCents,
             String currency,
             String mode,
             String description,
@@ -59,10 +63,23 @@ public class PaymentController {
             Instant paidAt
     ) {
         public static PaymentDto from(PaymentTransaction tx) {
+            boolean isBooking = tx.getType() == PaymentType.SERVICE_BOOKING
+                    && tx.getServiceListing() != null
+                    && tx.getServiceListing().getPublisher() != null;
+            String payeeUser = isBooking ? tx.getServiceListing().getPublisher().getUsername() : "platform";
+            String payeeName = isBooking
+                    ? tx.getServiceListing().getPublisher().getDisplayName()
+                    : "Services Hub (Plateforme)";
+            long payeeCents = isBooking
+                    ? Math.max(0L, tx.getAmountCents() - tx.getPlatformFeeCents())
+                    : tx.getPlatformFeeCents();
+
             return new PaymentDto(
                     tx.getId(),
                     tx.getUser().getUsername(),
                     tx.getUser().getDisplayName(),
+                    payeeUser,
+                    payeeName,
                     tx.getServiceListing() != null ? tx.getServiceListing().getId() : null,
                     tx.getServiceListing() != null ? tx.getServiceListing().getTitle() : null,
                     tx.getProvider(),
@@ -70,6 +87,7 @@ public class PaymentController {
                     tx.getStatus(),
                     tx.getAmountCents(),
                     tx.getPlatformFeeCents(),
+                    payeeCents,
                     tx.getCurrency(),
                     tx.getMode(),
                     tx.getDescription(),
@@ -78,6 +96,14 @@ public class PaymentController {
             );
         }
     }
+
+    public record PagedPaymentsDto(
+            List<PaymentDto> content,
+            int page,
+            int size,
+            long totalElements,
+            int totalPages
+    ) {}
 
     public record RevenueSummaryDto(
             long totalPlatformRevenueCents,
@@ -238,6 +264,55 @@ public class PaymentController {
                 gross,
                 paid.size(),
                 recent
+        );
+    }
+
+    @GetMapping("/admin/transactions")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Lister tous les paiements avec payeur, payé et pagination (20 par page, ADMIN uniquement)")
+    public PagedPaymentsDto adminTransactions(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) PaymentProvider provider,
+            @RequestParam(required = false) PaymentStatus status
+    ) {
+        int safeSize = Math.max(1, Math.min(size, 100));
+        int requestedPage = Math.max(0, page);
+        String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
+
+        List<PaymentDto> filtered = txRepository.findAllByOrderByCreatedAtDesc()
+                .stream()
+                .map(PaymentDto::from)
+                .filter(dto -> provider == null || dto.provider() == provider)
+                .filter(dto -> status == null || dto.status() == status)
+                .filter(dto -> {
+                    if (q.isEmpty()) return true;
+                    String hay = (
+                            dto.username() + " " +
+                            dto.displayName() + " " +
+                            dto.payeeUsername() + " " +
+                            dto.payeeDisplayName() + " " +
+                            (dto.description() != null ? dto.description() : "") + " " +
+                            (dto.serviceTitle() != null ? dto.serviceTitle() : "") + " " +
+                            dto.type().name()
+                    ).toLowerCase(Locale.ROOT);
+                    return hay.contains(q);
+                })
+                .toList();
+
+        long totalElements = filtered.size();
+        int totalPages = Math.max(1, (int) Math.ceil((double) totalElements / safeSize));
+        int safePage = Math.min(requestedPage, totalPages - 1);
+        int fromIndex = Math.min(safePage * safeSize, filtered.size());
+        int toIndex = Math.min(fromIndex + safeSize, filtered.size());
+
+        return new PagedPaymentsDto(
+                filtered.subList(fromIndex, toIndex),
+                safePage,
+                safeSize,
+                totalElements,
+                totalPages
         );
     }
 }
