@@ -1,0 +1,32 @@
+name: Déploiement OVHcloud (VPS Docker)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branche Git à déployer sur le VPS OVH"
+        required: true
+        default: "main"
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy-ovh:
+    name: Déployer sur VPS OVH via SSH
+    runs-on: ubuntu-latest
+    # Ne s'exécute que si les secrets OVH_HOST et OVH_SSH_KEY sont configurés dans GitHub
+    if: ${{ secrets.OVH_HOST != '' && secrets.OVH_SSH_KEY != '' }}
+
+    steps:
+      - name: Connexion SSH et exécution de deploy.sh sur OVH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.OVH_HOST }}
+          username: ${{ secrets.OVH_USER || 'ubuntu' }}
+          key: ${{ secrets.OVH_SSH_KEY }}
+          port: ${{ secrets.OVH_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd /opt/services-hub
+            bash deploy/ovh/deploy.sh "${{ github.event.inputs.branch || 'main' }}"

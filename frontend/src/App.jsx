@@ -9,6 +9,12 @@ const AUTH_API = '/api/auth';
 const ADMIN_API = '/api/admin';
 const STORAGE_KEY = 'todo_auth_session';
 const ADMIN_RETURN_KEY = 'todo_admin_return_session';
+const IS_LOCAL_HOST =
+  window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+const GRAFANA_BASE_URL = IS_LOCAL_HOST
+  ? 'http://localhost:3001'
+  : `${window.location.protocol}//grafana.${window.location.hostname.replace(/^www\./, '')}`;
+const PROMETHEUS_BASE_URL = IS_LOCAL_HOST ? 'http://localhost:9090' : null;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PAGE_SIZE = 15;
 const ADMIN_PAYMENTS_PAGE_SIZE = 20;
@@ -2216,7 +2222,7 @@ export default function App() {
                   Swagger API ↗
                 </a>
                 <a
-                  href="http://localhost:3001/d/services-hub-logs"
+                  href={`${GRAFANA_BASE_URL}/d/services-hub-logs`}
                   className="nav-link"
                   target="_blank"
                   rel="noreferrer"
@@ -2224,21 +2230,23 @@ export default function App() {
                   Grafana Logs ↗
                 </a>
                 <a
-                  href="http://localhost:3001/d/services-hub-metrics"
+                  href={`${GRAFANA_BASE_URL}/d/services-hub-metrics`}
                   className="nav-link"
                   target="_blank"
                   rel="noreferrer"
                 >
                   Métriques ↗
                 </a>
-                <a
-                  href="http://localhost:9090"
-                  className="nav-link"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Prometheus ↗
-                </a>
+                {PROMETHEUS_BASE_URL && (
+                  <a
+                    href={PROMETHEUS_BASE_URL}
+                    className="nav-link"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Prometheus ↗
+                  </a>
+                )}
               </>
             )}
             {session?.token ? (
@@ -3567,7 +3575,7 @@ export default function App() {
                 </a>
                 <a
                   className="swagger-link"
-                  href="http://localhost:3001/d/services-hub-logs"
+                  href={`${GRAFANA_BASE_URL}/d/services-hub-logs`}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -3575,20 +3583,22 @@ export default function App() {
                 </a>
                 <a
                   className="swagger-link"
-                  href="http://localhost:3001/d/services-hub-metrics"
+                  href={`${GRAFANA_BASE_URL}/d/services-hub-metrics`}
                   target="_blank"
                   rel="noreferrer"
                 >
                   Métriques ↗
                 </a>
-                <a
-                  className="swagger-link"
-                  href="http://localhost:9090"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Prometheus ↗
-                </a>
+                {PROMETHEUS_BASE_URL && (
+                  <a
+                    className="swagger-link"
+                    href={PROMETHEUS_BASE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Prometheus ↗
+                  </a>
+                )}
               </>
             )}
             {session?.token ? (

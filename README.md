@@ -78,6 +78,10 @@ docker compose up -d --build --force-recreate
   - Pour activer **Stripe** en réel : définissez `STRIPE_SECRET_KEY` et `STRIPE_WEBHOOK_SECRET` (`/api/payments/webhook`).
   - Pour activer **Flutterwave** en réel : définissez `FLUTTERWAVE_SECRET_KEY` et `FLUTTERWAVE_WEBHOOK_HASH` (`/api/payments/webhook/flutterwave`).
 
+## Déploiement en production sur OVHcloud
+
+Une stack de production prête pour un **VPS OVHcloud** (HTTPS automatique Let's Encrypt via **Caddy**, pare-feu UFW, sauvegardes PostgreSQL quotidiennes et CI/CD GitHub Actions) est disponible dans `docker-compose.ovh.yml` et documentée pas à pas dans [deploy/ovh/README-OVH.md](deploy/ovh/README-OVH.md).
+
 ## Arrêter le projet
 
 ```powershell

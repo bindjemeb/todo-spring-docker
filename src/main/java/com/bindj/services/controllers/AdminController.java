@@ -18,6 +18,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -54,6 +55,7 @@ public class AdminController {
     private final ServiceReviewRepository reviewRepository;
     private final PaymentTransactionRepository paymentRepository;
     private final JwtService jwtService;
+    private final boolean cookieSecure;
 
     public AdminController(
             AppUserRepository userRepository,
@@ -62,7 +64,8 @@ public class AdminController {
             TransactionMessageRepository messageRepository,
             ServiceReviewRepository reviewRepository,
             PaymentTransactionRepository paymentRepository,
-            JwtService jwtService
+            JwtService jwtService,
+            @Value("${app.cookie.secure:false}") boolean cookieSecure
     ) {
         this.userRepository = userRepository;
         this.serviceRepository = serviceRepository;
@@ -71,6 +74,7 @@ public class AdminController {
         this.reviewRepository = reviewRepository;
         this.paymentRepository = paymentRepository;
         this.jwtService = jwtService;
+        this.cookieSecure = cookieSecure;
     }
 
     public record UserSummary(
@@ -157,6 +161,7 @@ public class AdminController {
         String token = jwtService.generateToken(target.getUsername(), target.getRole());
         ResponseCookie cookie = ResponseCookie.from(JwtAuthFilter.JWT_COOKIE_NAME, token)
                 .httpOnly(true)
+                .secure(cookieSecure)
                 .path("/")
                 .sameSite("Lax")
                 .maxAge(Duration.ofHours(24))
