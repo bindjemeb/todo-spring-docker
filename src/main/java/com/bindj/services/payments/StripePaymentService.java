@@ -154,7 +154,7 @@ public class StripePaymentService {
     }
 
     @Transactional
-    public CheckoutResult createBookingCheckout(AppUser user, Long serviceId, PaymentProvider provider) {
+    public CheckoutResult createBookingCheckout(AppUser user, Long serviceId, PaymentProvider provider, int quantity) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
         ServiceListing listing = serviceRepository.findById(serviceId)
@@ -164,29 +164,47 @@ public class StripePaymentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Cette annonce est en attente de validation par un administrateur.");
         }
         if (listing.getPublisher().getId().equals(managed.getId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vous ne pouvez pas réserver votre propre annonce.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    listing.isArticle() ? "Vous ne pouvez pas acheter votre propre article." : "Vous ne pouvez pas réserver votre propre annonce.");
         }
         if (listing.getStatus() != ServiceStatus.OPEN) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce service n'est plus disponible.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    listing.isArticle() ? "Cet article est épuisé ou vendu." : "Ce service n'est plus disponible.");
         }
         if (listing.getPrice() == null || listing.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ce service n'a pas de tarif fixe : utilisez la réservation gratuite.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cette annonce n'a pas de tarif fixe : utilisez la réservation gratuite.");
         }
 
-        long amountCents = listing.getPrice()
+        int safeQty = listing.isArticle() ? Math.max(1, quantity) : 1;
+        if (listing.isArticle()) {
+            int available = listing.getStockQuantity() != null ? listing.getStockQuantity() : 1;
+            if (safeQty > available) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Stock insuffisant (quantité disponible : " + available + ").");
+            }
+        }
+
+        long unitCents = listing.getPrice()
                 .multiply(BigDecimal.valueOf(100))
                 .setScale(0, RoundingMode.HALF_UP)
                 .longValue();
+        long amountCents = unitCents * safeQty;
         long feeCents = Math.max(50L, Math.round(amountCents * (COMMISSION_PERCENT / 100.0)));
+
+        PaymentType paymentType = listing.isArticle() ? PaymentType.ARTICLE_PURCHASE : PaymentType.SERVICE_BOOKING;
+        String desc = listing.isArticle()
+                ? (safeQty > 1 ? "Achat article (×" + safeQty + ") : " : "Achat article : ") + listing.getTitle()
+                : "Réservation service : " + listing.getTitle();
 
         return createCheckout(
                 managed,
                 listing,
                 provider,
-                PaymentType.SERVICE_BOOKING,
+                paymentType,
                 amountCents,
                 feeCents,
-                "Réservation service : " + listing.getTitle()
+                safeQty,
+                desc
         );
     }
 
@@ -199,6 +217,19 @@ public class StripePaymentService {
             long platformFeeCents,
             String description
     ) {
+        return createCheckout(user, listing, provider, type, amountCents, platformFeeCents, 1, description);
+    }
+
+    private CheckoutResult createCheckout(
+            AppUser user,
+            ServiceListing listing,
+            PaymentProvider provider,
+            PaymentType type,
+            long amountCents,
+            long platformFeeCents,
+            int quantity,
+            String description
+    ) {
         PaymentProvider chosen = provider != null ? provider : PaymentProvider.STRIPE;
 
         PaymentTransaction tx = new PaymentTransaction();
@@ -209,6 +240,7 @@ public class StripePaymentService {
         tx.setStatus(PaymentStatus.PENDING);
         tx.setAmountCents(amountCents);
         tx.setPlatformFeeCents(platformFeeCents);
+        tx.setQuantity(quantity);
         tx.setCurrency("eur");
         tx.setDescription(description);
         tx.setCreatedAt(Instant.now());
@@ -616,6 +648,18 @@ public class StripePaymentService {
                     });
                 }
             }
+            case ARTICLE_PURCHASE -> {
+                if (tx.getServiceListing() != null) {
+                    serviceRepository.findById(tx.getServiceListing().getId()).ifPresent(s -> {
+                        int current = s.getStockQuantity() != null ? s.getStockQuantity() : 0;
+                        s.setStockQuantity(current + tx.getQuantity());
+                        s.setStatus(ServiceStatus.OPEN);
+                        serviceRepository.save(s);
+                        log.info("[PAYMENT][REFUND] Stock restauré (+{}) sur article #{} suite au remboursement tx={}",
+                                tx.getQuantity(), s.getId(), tx.getId());
+                    });
+                }
+            }
             case BOOST_LISTING -> {
                 if (tx.getServiceListing() != null) {
                     serviceRepository.findById(tx.getServiceListing().getId()).ifPresent(s -> {
@@ -764,6 +808,26 @@ public class StripePaymentService {
                     serviceRepository.save(s);
                     log.info("[PAYMENT][PAID] Réservation payée sur annonce #{} par user={} (commission={}c)",
                             s.getId(), tx.getUser().getUsername(), tx.getPlatformFeeCents());
+                }
+            }
+            case ARTICLE_PURCHASE -> {
+                if (tx.getServiceListing() != null) {
+                    ServiceListing s = serviceRepository.findById(tx.getServiceListing().getId())
+                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Article introuvable."));
+                    int available = s.getStockQuantity() != null ? s.getStockQuantity() : 1;
+                    int qty = tx.getQuantity();
+                    if (s.getStatus() != ServiceStatus.OPEN || available < qty) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Stock insuffisant pour finaliser l'achat.");
+                    }
+                    int remaining = available - qty;
+                    s.setStockQuantity(remaining);
+                    s.setClient(tx.getUser());
+                    if (remaining <= 0) {
+                        s.setStatus(ServiceStatus.COMPLETED);
+                    }
+                    serviceRepository.save(s);
+                    log.info("[PAYMENT][PAID] Achat article #{} (qty={}, restant={}) par user={} (commission={}c)",
+                            s.getId(), qty, remaining, tx.getUser().getUsername(), tx.getPlatformFeeCents());
                 }
             }
         }

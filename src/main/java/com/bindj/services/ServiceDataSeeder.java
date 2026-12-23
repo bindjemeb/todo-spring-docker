@@ -6,6 +6,9 @@ import com.bindj.services.entities.Category;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
 import com.bindj.services.entities.ServiceReview;
+import com.bindj.services.enums.DeliveryMode;
+import com.bindj.services.enums.ItemCondition;
+import com.bindj.services.enums.ListingType;
 import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
@@ -80,8 +83,18 @@ public class ServiceDataSeeder implements CommandLineRunner {
             String description,
             int publisherIndex,
             ServiceStatus status,
-            String photoFile
-    ) {}
+            String photoFile,
+            ListingType listingType,
+            ItemCondition itemCondition,
+            DeliveryMode deliveryMode,
+            Integer stockQuantity
+    ) {
+        SeedItem(String title, String category, String price, String location, String description,
+                 int publisherIndex, ServiceStatus status, String photoFile) {
+            this(title, category, price, location, description, publisherIndex, status, photoFile,
+                    ListingType.SERVICE, null, null, null);
+        }
+    }
 
     @Override
     @Transactional
@@ -189,7 +202,27 @@ public class ServiceDataSeeder implements CommandLineRunner {
                         "service-19-seance-photo.jpg"),
                 new SeedItem("Garde d'animaux à domicile le week-end", "Autre", "30", "Bordeaux",
                         "Visites quotidiennes, promenades, repas et nouvelles photo envoyées matin et soir.", 1, ServiceStatus.OPEN,
-                        "service-20-garde-animaux.jpg")
+                        "service-20-garde-animaux.jpg"),
+
+                // Articles à vendre (6)
+                new SeedItem("Casque Bluetooth sans fil ANC", "Électronique", "65", "Paris / Livraison",
+                        "Casque audio circum-auriculaire avec réduction de bruit active, autonomie 35 h et étui de transport inclus.", 0, ServiceStatus.OPEN,
+                        "article-01-casque-bluetooth.jpg", ListingType.ARTICLE, ItemCondition.NEW, DeliveryMode.BOTH, 5),
+                new SeedItem("Smartphone Android 128 Go débloqué", "Électronique", "185", "Douala / Paris",
+                        "Écran AMOLED 6,5 pouces, 128 Go de stockage, batterie excellente, livré avec chargeur rapide et coque.", 1, ServiceStatus.OPEN,
+                        "article-02-smartphone.jpg", ListingType.ARTICLE, ItemCondition.LIKE_NEW, DeliveryMode.BOTH, 2),
+                new SeedItem("Sac à main en cuir artisanal cognac", "Mode & Beauté", "55", "Dakar / Livraison",
+                        "Sac fait main en cuir véritable avec fermoir en laiton brossé et doublure en coton résistant.", 2, ServiceStatus.OPEN,
+                        "article-03-sac-cuir.jpg", ListingType.ARTICLE, ItemCondition.NEW, DeliveryMode.DELIVERY, 4),
+                new SeedItem("Robe en tissu Wax sur mesure", "Mode & Beauté", "48", "Abidjan / Paris",
+                        "Robe élégante en coton Wax haut de gamme, coupe moderne disponible du S au XL.", 0, ServiceStatus.OPEN,
+                        "article-04-robe-wax.jpg", ListingType.ARTICLE, ItemCondition.NEW, DeliveryMode.BOTH, 6),
+                new SeedItem("Machine à café expresso compacte inox", "Maison & Déco", "110", "Lyon",
+                        "Expresso 15 bars avec buse vapeur pour cappuccino, très peu utilisée et parfaitement détartrée.", 3, ServiceStatus.OPEN,
+                        "article-05-machine-cafe.jpg", ListingType.ARTICLE, ItemCondition.GOOD, DeliveryMode.PICKUP, 1),
+                new SeedItem("Coffret café arabica & épices du Cameroun (1 kg)", "Produits locaux", "24", "Yaoundé / Livraison Europe",
+                        "Café arabica torréfié artisanalement accompagné de poivre blanc de Penja, gingembre et clous de girofle.", 2, ServiceStatus.OPEN,
+                        "article-06-cafe-epices.jpg", ListingType.ARTICLE, ItemCondition.NEW, DeliveryMode.DELIVERY, 12)
         );
 
         Map<String, String> titleToPhoto = new HashMap<>();
@@ -213,6 +246,10 @@ public class ServiceDataSeeder implements CommandLineRunner {
             listing.setPrice(new BigDecimal(item.price()));
             listing.setLocation(item.location());
             listing.setDescription(item.description());
+            listing.setListingType(item.listingType());
+            listing.setItemCondition(item.itemCondition());
+            listing.setDeliveryMode(item.deliveryMode());
+            listing.setStockQuantity(item.stockQuantity());
             listing.setPublisher(publishers.get(item.publisherIndex()));
             listing.setStatus(item.status());
             listing.setModerationStatus(ModerationStatus.APPROVED);

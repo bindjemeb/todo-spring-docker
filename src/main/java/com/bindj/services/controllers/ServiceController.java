@@ -3,6 +3,9 @@ package com.bindj.services.controllers;
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.entities.ServicePhoto;
+import com.bindj.services.enums.DeliveryMode;
+import com.bindj.services.enums.ItemCondition;
+import com.bindj.services.enums.ListingType;
 import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
@@ -87,7 +90,11 @@ public class ServiceController {
             String description,
             String category,
             BigDecimal price,
-            String location
+            String location,
+            ListingType listingType,
+            ItemCondition itemCondition,
+            DeliveryMode deliveryMode,
+            Integer stockQuantity
     ) {}
 
     public record RejectModerationRequest(String reason) {}
@@ -99,6 +106,10 @@ public class ServiceController {
             String category,
             BigDecimal price,
             String location,
+            ListingType listingType,
+            ItemCondition itemCondition,
+            DeliveryMode deliveryMode,
+            Integer stockQuantity,
             ServiceStatus status,
             ModerationStatus moderationStatus,
             Instant moderationDeadline,
@@ -136,6 +147,10 @@ public class ServiceController {
                 s.getCategory(),
                 s.getPrice(),
                 s.getLocation(),
+                s.getListingType(),
+                s.getItemCondition(),
+                s.getDeliveryMode(),
+                s.getStockQuantity(),
                 s.getStatus(),
                 s.getModerationStatus(),
                 s.getModerationDeadline(),
@@ -257,6 +272,8 @@ public class ServiceController {
                     ));
         }
 
+        ListingType resolvedType = req.listingType() != null ? req.listingType() : ListingType.SERVICE;
+
         Instant now = Instant.now();
         ServiceListing listing = new ServiceListing();
         listing.setTitle(title);
@@ -264,6 +281,20 @@ public class ServiceController {
         listing.setCategory(resolvedCategory);
         listing.setPrice(req.price());
         listing.setLocation(req.location() != null ? req.location().trim() : "");
+        listing.setListingType(resolvedType);
+        if (resolvedType == ListingType.ARTICLE) {
+            int stock = req.stockQuantity() != null ? req.stockQuantity() : 1;
+            if (stock < 1 || stock > 999) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La quantité en stock doit être comprise entre 1 et 999.");
+            }
+            listing.setStockQuantity(stock);
+            listing.setItemCondition(req.itemCondition() != null ? req.itemCondition() : ItemCondition.NEW);
+            listing.setDeliveryMode(req.deliveryMode() != null ? req.deliveryMode() : DeliveryMode.BOTH);
+        } else {
+            listing.setStockQuantity(null);
+            listing.setItemCondition(null);
+            listing.setDeliveryMode(null);
+        }
         listing.setStatus(ServiceStatus.OPEN);
         listing.setCreatedAt(now);
         listing.setPublisher(publisher);
@@ -409,7 +440,22 @@ public class ServiceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vous ne pouvez pas réserver votre propre annonce.");
         }
         if (listing.getStatus() != ServiceStatus.OPEN) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce service n'est plus disponible.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    listing.isArticle() ? "Cet article est épuisé ou vendu." : "Ce service n'est plus disponible.");
+        }
+
+        if (listing.isArticle()) {
+            int available = listing.getStockQuantity() != null ? listing.getStockQuantity() : 1;
+            if (available <= 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Cet article est en rupture de stock.");
+            }
+            int remaining = available - 1;
+            listing.setStockQuantity(remaining);
+            listing.setClient(client);
+            if (remaining <= 0) {
+                listing.setStatus(ServiceStatus.COMPLETED);
+            }
+            return toDto(repository.save(listing));
         }
 
         listing.setClient(client);
