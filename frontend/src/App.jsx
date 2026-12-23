@@ -206,6 +206,7 @@ function loadAdminReturnSession() {
 function parseRoute(pathname) {
   if (pathname === '/connexion') return { name: 'login', serviceId: null };
   if (pathname === '/inscription') return { name: 'register', serviceId: null };
+  if (pathname === '/verifier-email') return { name: 'verify-email', serviceId: null };
   if (pathname === '/profil') return { name: 'profile', serviceId: null };
   const detailMatch = pathname.match(/^\/services\/(\d+)$/);
   if (detailMatch) return { name: 'detail', serviceId: Number(detailMatch[1]) };
@@ -345,9 +346,16 @@ export default function App() {
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [reviewError, setReviewError] = useState('');
 
+  // Email verification state
+  const [verifyState, setVerifyState] = useState({ status: 'idle', message: '', email: '' });
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
+  const [demoVerifyUrl, setDemoVerifyUrl] = useState('');
+
   const userRole = session?.role || null;
   const isAdmin = userRole === 'ADMIN';
   const isPro = Boolean(session?.pro || isAdmin);
+  const isEmailVerified = Boolean(isAdmin || session?.emailVerified !== false);
   const userMaxPhotos = isPro ? paymentConfig.proMaxPhotos || 4 : paymentConfig.freeMaxPhotos || 1;
   const canPublish = userRole === 'PUBLISHER' || isAdmin;
   const canBook = Boolean(session?.token);
@@ -357,6 +365,7 @@ export default function App() {
       home: '/',
       login: '/connexion',
       register: '/inscription',
+      'verify-email': '/verifier-email',
       profile: '/profil',
       services: '/services',
     };
@@ -426,6 +435,8 @@ export default function App() {
     setMyPayments([]);
     setPendingCheckout(null);
     setDemoCheckout(null);
+    setDemoVerifyUrl('');
+    setResendMessage('');
     setPaymentBanner('');
     setConversations([]);
     setUnreadCount(0);
@@ -477,10 +488,144 @@ export default function App() {
         role: profile.role,
         pro: Boolean(profile.pro),
         proUntil: profile.proUntil || null,
+        emailVerified: Boolean(profile.emailVerified),
       });
     } catch {
       // ignore
     }
+  }
+
+  // Validation automatique lorsque l'utilisateur ouvre /verifier-email?token=...
+  useEffect(() => {
+    if (route !== 'verify-email') return;
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('token');
+    if (!token) {
+      setVerifyState({
+        status: 'error',
+        message: 'Lien de validation incomplet (jeton manquant).',
+        email: '',
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setVerifyState({ status: 'loading', message: 'Validation de votre adresse email...', email: '' });
+    fetch(`${AUTH_API}/verify-email?token=${encodeURIComponent(token)}`)
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          const msg = await extractErrorMessage(
+            res,
+            'Lien de validation invalide ou expiré (valable 24 h).'
+          );
+          setVerifyState({ status: 'error', message: msg, email: '' });
+          return;
+        }
+        const data = await res.json();
+        setVerifyState({
+          status: 'success',
+          message: data.message || 'Votre adresse email a bien été validée !',
+          email: data.email || '',
+        });
+        setDemoVerifyUrl('');
+        setResendMessage('');
+        if (session?.token) {
+          refreshMe();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVerifyState({
+            status: 'error',
+            message: "Impossible de contacter le serveur pour valider l'email.",
+            email: '',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [route]);
+
+  async function handleResendVerification() {
+    if (!session?.token) return;
+    try {
+      setResendBusy(true);
+      setResendMessage('');
+      setError('');
+      const res = await fetch(`${AUTH_API}/resend-verification`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de renvoyer l'email de validation."));
+        return;
+      }
+      const data = await res.json();
+      if (data.alreadyVerified) {
+        await refreshMe();
+        setDemoVerifyUrl('');
+        setPaymentBanner('Votre adresse email est déjà validée !');
+        return;
+      }
+      setResendMessage(
+        data.message || `Email de validation renvoyé à ${session.email}.`
+      );
+      if (data.demoVerificationUrl) {
+        setDemoVerifyUrl(data.demoVerificationUrl);
+      }
+    } catch {
+      setError("Erreur réseau lors de l'envoi de l'email de validation.");
+    } finally {
+      setResendBusy(false);
+    }
+  }
+
+  function openDemoVerificationUrl(url) {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      window.history.pushState({}, '', `${parsed.pathname}${parsed.search}`);
+      setRoute('verify-email');
+    } catch {
+      window.location.href = url;
+    }
+  }
+
+  function renderEmailVerificationBanner() {
+    if (!session?.token || isEmailVerified) return null;
+    return (
+      <div className="email-verify-banner" role="alert">
+        <div className="email-verify-text">
+          <strong>⚠️ Validez votre adresse email ({session.email || 'non renseignée'})</strong>
+          <span>
+            Politique de sécurité : confirmez votre email (lien valable 24 h) pour publier des
+            annonces, réserver/acheter, payer en ligne ou envoyer des messages.
+          </span>
+          {resendMessage && <small className="email-verify-note">{resendMessage}</small>}
+        </div>
+        <div className="email-verify-actions">
+          <button
+            type="button"
+            className="verify-resend-btn"
+            disabled={resendBusy}
+            onClick={handleResendVerification}
+          >
+            {resendBusy ? 'Envoi...' : "📧 Renvoyer l'email"}
+          </button>
+          {demoVerifyUrl && (
+            <button
+              type="button"
+              className="verify-demo-btn"
+              onClick={() => openDemoVerificationUrl(demoVerifyUrl)}
+            >
+              ✅ Valider mon email (Mode Démo)
+            </button>
+          )}
+        </div>
+      </div>
+    );
   }
 
   // Charge les tarifs & limites de monétisation
@@ -515,7 +660,8 @@ export default function App() {
             (profile.country || '') !== (session.country || '') ||
             (profile.countryCode || '') !== (session.countryCode || '') ||
             Boolean(profile.pro) !== Boolean(session.pro) ||
-            (profile.proUntil || null) !== (session.proUntil || null)
+            (profile.proUntil || null) !== (session.proUntil || null) ||
+            Boolean(profile.emailVerified) !== Boolean(session.emailVerified)
           ) {
             saveSession({
               token: session.token,
@@ -528,6 +674,7 @@ export default function App() {
               role: profile.role,
               pro: Boolean(profile.pro),
               proUntil: profile.proUntil || null,
+              emailVerified: Boolean(profile.emailVerified),
             });
           }
         }
@@ -1612,7 +1759,20 @@ export default function App() {
         role: nextRole,
         pro: Boolean(data.pro),
         proUntil: data.proUntil || null,
+        emailVerified: Boolean(data.emailVerified),
       });
+      if (data.demoVerificationUrl) {
+        setDemoVerifyUrl(data.demoVerificationUrl);
+      } else {
+        setDemoVerifyUrl('');
+      }
+      if (isRegister && !data.emailVerified) {
+        setResendMessage(
+          data.demoVerificationUrl
+            ? 'Mode Démo SMTP actif : cliquez sur « Valider mon email (Mode Démo) » pour confirmer votre compte.'
+            : `Un email de confirmation (valable 24 h) a été envoyé à ${data.email}.`
+        );
+      }
       setUsername('');
       setEmail('');
       setPhone('');
@@ -2083,6 +2243,7 @@ export default function App() {
         role: nextRole,
         pro: Boolean(data.pro),
         proUntil: data.proUntil || null,
+        emailVerified: Boolean(data.emailVerified),
       });
       setConversations([]);
       setActiveConv(null);
@@ -2096,6 +2257,29 @@ export default function App() {
       navigate('services');
     } catch {
       setError("Erreur réseau lors du changement de compte utilisateur.");
+    } finally {
+      setAdminBusyId(null);
+    }
+  }
+
+  async function handleAdminVerifyEmail(targetUser) {
+    if (!session?.token || !isAdmin) return;
+    try {
+      setAdminBusyId(targetUser.id);
+      setError('');
+      const res = await fetch(`${ADMIN_API}/users/${targetUser.id}/verify-email`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        setError(await extractErrorMessage(res, "Impossible de valider l'email de cet utilisateur."));
+        return;
+      }
+      const updated = await res.json();
+      setAdminUsers((prev) => prev.map((u) => (u.id === targetUser.id ? updated : u)));
+      setPaymentBanner(`Adresse email de @${targetUser.username} validée par l'administrateur.`);
+    } catch {
+      setError("Erreur réseau lors de la validation de l'email.");
     } finally {
       setAdminBusyId(null);
     }
@@ -2216,10 +2400,18 @@ export default function App() {
         role: updated.role || session.role,
         pro: Boolean(updated.pro),
         proUntil: updated.proUntil || null,
+        emailVerified: Boolean(updated.emailVerified),
       });
+      if (updated.demoVerificationUrl) {
+        setDemoVerifyUrl(updated.demoVerificationUrl);
+      }
       setCurrentPassword('');
       setNewPassword('');
-      setProfileSuccess('Vos informations personnelles ont été mises à jour.');
+      setProfileSuccess(
+        updated.emailVerified
+          ? 'Vos informations personnelles ont été mises à jour.'
+          : 'Profil mis à jour. Votre nouvelle adresse email doit être validée via le lien envoyé (valable 24 h).'
+      );
     } catch {
       setProfileError("Erreur réseau lors de la mise à jour du profil.");
     } finally {
@@ -2851,6 +3043,8 @@ export default function App() {
             </div>
           )}
 
+          {renderEmailVerificationBanner()}
+
           {error && <div className="alert">{error}</div>}
 
           {detailLoading ? (
@@ -3320,7 +3514,95 @@ export default function App() {
     );
   }
 
-  // 2. Page Connexion / Inscription
+  // 2. Page Validation d'adresse email (/verifier-email?token=...)
+  if (route === 'verify-email') {
+    return (
+      <div className="page">
+        {renderImpersonationBanner()}
+        <main className="card auth-card">
+          <a href="/" className="back-link" onClick={(e) => handleNavClick(e, 'home')}>
+            ← Retour à l&apos;accueil
+          </a>
+          <header className="header">
+            <div>
+              <h1>Validation de votre email</h1>
+              <p className="subtitle">Politique de sécurité MonServingHub</p>
+            </div>
+          </header>
+
+          {verifyState.status === 'loading' && (
+            <p className="empty">Vérification de votre lien en cours...</p>
+          )}
+
+          {verifyState.status === 'success' && (
+            <div className="verify-result success">
+              <div className="verify-icon">✅</div>
+              <h2>Adresse email confirmée !</h2>
+              <p>{verifyState.message}</p>
+              <div className="verify-result-actions">
+                {session?.token ? (
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    onClick={() => navigate('services')}
+                  >
+                    Accéder à Mon espace
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    onClick={() => navigate('login')}
+                  >
+                    Se connecter
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {verifyState.status === 'error' && (
+            <div className="verify-result error">
+              <div className="verify-icon">⚠️</div>
+              <h2>Lien invalide ou expiré</h2>
+              <p>{verifyState.message}</p>
+              <div className="verify-result-actions">
+                {session?.token ? (
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    disabled={resendBusy}
+                    onClick={handleResendVerification}
+                  >
+                    {resendBusy ? 'Envoi...' : 'Renvoyer un nouvel email de validation'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    onClick={() => navigate('login')}
+                  >
+                    Se connecter pour renvoyer le lien
+                  </button>
+                )}
+                {demoVerifyUrl && (
+                  <button
+                    type="button"
+                    className="verify-demo-btn"
+                    onClick={() => openDemoVerificationUrl(demoVerifyUrl)}
+                  >
+                    ✅ Valider maintenant (Mode Démo)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
+
+  // 2 bis. Page Connexion / Inscription
   if (route === 'login' || route === 'register') {
     const authMode = route === 'register' ? 'register' : 'login';
 
@@ -3532,7 +3814,14 @@ export default function App() {
             </div>
             <div>
               <span>Email actuel</span>
-              <strong>{session.email || 'Non renseigné'}</strong>
+              <strong>
+                {session.email || 'Non renseigné'}{' '}
+                {isEmailVerified ? (
+                  <span className="email-verified-pill">✅ Vérifié</span>
+                ) : (
+                  <span className="email-unverified-pill">⚠️ Non vérifié</span>
+                )}
+              </strong>
             </div>
             <div>
               <span>Téléphone actuel</span>
@@ -3584,6 +3873,8 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {renderEmailVerificationBanner()}
 
           {profileError && <div className="alert">{profileError}</div>}
           {profileSuccess && <div className="success-alert">{profileSuccess}</div>}
@@ -3919,6 +4210,8 @@ export default function App() {
             </button>
           </div>
         )}
+
+        {renderEmailVerificationBanner()}
 
         {showForm && canPublish && (
           <form className="publish-form" onSubmit={handlePublish}>
@@ -4984,7 +5277,16 @@ export default function App() {
                                 {isSelf && <span className="me-pill">Vous</span>}
                               </td>
                               <td>{u.displayName}</td>
-                              <td>{u.email || '—'}</td>
+                              <td>
+                                <div className="party-cell">
+                                  <span>{u.email || '—'}</span>
+                                  {u.emailVerified ? (
+                                    <span className="email-verified-pill">✅ Vérifié</span>
+                                  ) : (
+                                    <span className="email-unverified-pill">⚠️ Non vérifié</span>
+                                  )}
+                                </div>
+                              </td>
                               <td>{u.phone || '—'}</td>
                               <td>{formatCountryLabel(u.country, u.countryCode)}</td>
                               <td>
@@ -5009,6 +5311,17 @@ export default function App() {
                               </td>
                               <td>
                                 <div className="admin-user-actions">
+                                  {!u.emailVerified && !isSelf && (
+                                    <button
+                                      type="button"
+                                      className="approve-btn small"
+                                      disabled={busy}
+                                      title={`Valider manuellement l'email de @${u.username}`}
+                                      onClick={() => handleAdminVerifyEmail(u)}
+                                    >
+                                      ✓ Valider email
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className="impersonate-btn"

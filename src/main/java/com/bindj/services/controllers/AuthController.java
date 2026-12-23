@@ -2,6 +2,7 @@ package com.bindj.services.controllers;
 
 import com.bindj.services.entities.AppUser;
 import com.bindj.services.enums.Role;
+import com.bindj.services.mail.EmailVerificationService;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.security.JwtAuthFilter;
 import com.bindj.services.security.JwtService;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -91,17 +93,20 @@ public class AuthController {
     private final AppUserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final EmailVerificationService emailVerificationService;
     private final boolean cookieSecure;
 
     public AuthController(
             AppUserRepository userRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
+            EmailVerificationService emailVerificationService,
             @Value("${app.cookie.secure:false}") boolean cookieSecure
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.emailVerificationService = emailVerificationService;
         this.cookieSecure = cookieSecure;
     }
 
@@ -128,7 +133,9 @@ public class AuthController {
             String countryCode,
             Role role,
             boolean pro,
-            Instant proUntil
+            Instant proUntil,
+            boolean emailVerified,
+            String demoVerificationUrl
     ) {}
 
     public record UserProfile(
@@ -140,7 +147,24 @@ public class AuthController {
             String countryCode,
             Role role,
             boolean pro,
-            Instant proUntil
+            Instant proUntil,
+            boolean emailVerified,
+            String demoVerificationUrl
+    ) {}
+
+    public record VerifyEmailResponse(
+            boolean verified,
+            String username,
+            String email,
+            String message
+    ) {}
+
+    public record ResendVerificationResponse(
+            boolean sent,
+            boolean alreadyVerified,
+            boolean smtpConfigured,
+            String demoVerificationUrl,
+            String message
     ) {}
 
     public record UpdateProfileRequest(
@@ -199,14 +223,17 @@ public class AuthController {
         AppUser user = new AppUser(username, displayName, email, phone, passwordEncoder.encode(password), requestedRole);
         user.setCountry(country);
         user.setCountryCode(countryCode);
+        user.setEmailVerified(false);
         userRepository.save(user);
+
+        EmailVerificationService.SendResult mailRes = emailVerificationService.issueAndSendVerification(user);
 
         String token = jwtService.generateToken(user.getUsername(), user.getRole());
         addJwtCookie(response, token);
         return new AuthResponse(
                 token, user.getUsername(), user.getDisplayName(),
                 user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
-                user.isPro(), user.getProUntil()
+                user.isPro(), user.getProUntil(), user.isEmailVerified(), mailRes.demoVerificationUrl()
         );
     }
 
@@ -229,8 +256,45 @@ public class AuthController {
         return new AuthResponse(
                 token, user.getUsername(), user.getDisplayName(),
                 user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
-                user.isPro(), user.getProUntil()
+                user.isPro(), user.getProUntil(), user.isEmailVerified(), null
         );
+    }
+
+    @GetMapping("/verify-email")
+    @Operation(summary = "Valider une adresse email grâce au jeton reçu par email (lien public valable 24 h)")
+    public VerifyEmailResponse verifyEmail(@RequestParam("token") String token) {
+        AppUser verified = emailVerificationService.verifyByToken(token);
+        return new VerifyEmailResponse(
+                true,
+                verified.getUsername(),
+                verified.getEmail(),
+                "Votre adresse email (" + verified.getEmail() + ") a bien été validée !"
+        );
+    }
+
+    @PostMapping("/resend-verification")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Renvoyer un email de validation d'adresse email (valable 24 h)")
+    public ResendVerificationResponse resendVerification(Authentication authentication) {
+        AppUser principal = (AppUser) authentication.getPrincipal();
+        AppUser user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+
+        if (user.isEmailVerified()) {
+            return new ResendVerificationResponse(
+                    false,
+                    true,
+                    emailVerificationService.isSmtpConfigured(),
+                    null,
+                    "Votre adresse email est déjà validée."
+            );
+        }
+
+        EmailVerificationService.SendResult mailRes = emailVerificationService.issueAndSendVerification(user);
+        String msg = mailRes.smtpConfigured()
+                ? "Un nouvel email de validation a été envoyé à " + user.getEmail() + " (valable 24 h)."
+                : "Mode Démo SMTP : utilisez le lien de validation ci-dessous pour confirmer " + user.getEmail() + ".";
+        return new ResendVerificationResponse(true, false, mailRes.smtpConfigured(), mailRes.demoVerificationUrl(), msg);
     }
 
     @PostMapping("/logout")
@@ -276,7 +340,7 @@ public class AuthController {
         return new UserProfile(
                 user.getUsername(), user.getDisplayName(),
                 user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
-                user.isPro(), user.getProUntil()
+                user.isPro(), user.getProUntil(), user.isEmailVerified(), null
         );
     }
 
@@ -324,6 +388,8 @@ public class AuthController {
             user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
         }
 
+        boolean emailChanged = user.getEmail() == null || !user.getEmail().equalsIgnoreCase(email);
+
         user.setDisplayName(displayName);
         user.setEmail(email);
         user.setPhone(phone);
@@ -331,10 +397,16 @@ public class AuthController {
         user.setCountryCode(countryCode);
         userRepository.save(user);
 
+        String demoUrl = null;
+        if (emailChanged && user.getRole() != Role.ADMIN) {
+            EmailVerificationService.SendResult mailRes = emailVerificationService.issueAndSendVerification(user);
+            demoUrl = mailRes.demoVerificationUrl();
+        }
+
         return new UserProfile(
                 user.getUsername(), user.getDisplayName(),
                 user.getEmail(), user.getPhone(), user.getCountry(), user.getCountryCode(), user.getRole(),
-                user.isPro(), user.getProUntil()
+                user.isPro(), user.getProUntil(), user.isEmailVerified(), demoUrl
         );
     }
 }

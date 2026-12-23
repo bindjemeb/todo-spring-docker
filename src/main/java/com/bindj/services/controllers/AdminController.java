@@ -4,6 +4,7 @@ import com.bindj.services.entities.AppUser;
 import com.bindj.services.entities.ServiceListing;
 import com.bindj.services.enums.Role;
 import com.bindj.services.enums.ServiceStatus;
+import com.bindj.services.mail.EmailVerificationService;
 import com.bindj.services.repositories.AppUserRepository;
 import com.bindj.services.repositories.PaymentTransactionRepository;
 import com.bindj.services.repositories.ServiceListingRepository;
@@ -55,6 +56,7 @@ public class AdminController {
     private final ServiceReviewRepository reviewRepository;
     private final PaymentTransactionRepository paymentRepository;
     private final JwtService jwtService;
+    private final EmailVerificationService emailVerificationService;
     private final boolean cookieSecure;
 
     public AdminController(
@@ -65,6 +67,7 @@ public class AdminController {
             ServiceReviewRepository reviewRepository,
             PaymentTransactionRepository paymentRepository,
             JwtService jwtService,
+            EmailVerificationService emailVerificationService,
             @Value("${app.cookie.secure:false}") boolean cookieSecure
     ) {
         this.userRepository = userRepository;
@@ -74,6 +77,7 @@ public class AdminController {
         this.reviewRepository = reviewRepository;
         this.paymentRepository = paymentRepository;
         this.jwtService = jwtService;
+        this.emailVerificationService = emailVerificationService;
         this.cookieSecure = cookieSecure;
     }
 
@@ -87,7 +91,8 @@ public class AdminController {
             String countryCode,
             Role role,
             boolean pro,
-            Instant proUntil
+            Instant proUntil,
+            boolean emailVerified
     ) {
         public static UserSummary from(AppUser u) {
             return new UserSummary(
@@ -100,7 +105,8 @@ public class AdminController {
                     u.getCountryCode(),
                     u.getRole(),
                     u.isPro(),
-                    u.getProUntil()
+                    u.getProUntil(),
+                    u.isEmailVerified()
             );
         }
     }
@@ -181,8 +187,22 @@ public class AdminController {
                 target.getCountryCode(),
                 target.getRole(),
                 target.isPro(),
-                target.getProUntil()
+                target.getProUntil(),
+                target.isEmailVerified(),
+                null
         );
+    }
+
+    @PostMapping("/users/{id}/verify-email")
+    @Operation(summary = "Valider manuellement l'adresse email d'un utilisateur (ADMIN uniquement)")
+    public UserSummary verifyUserEmail(
+            @PathVariable Long id,
+            Authentication authentication
+    ) {
+        AppUser currentAdmin = (AppUser) authentication.getPrincipal();
+        AppUser target = userRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+        return UserSummary.from(emailVerificationService.markVerifiedByAdmin(target, currentAdmin));
     }
 
     @DeleteMapping("/users/{id}")

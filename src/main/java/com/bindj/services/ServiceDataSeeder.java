@@ -116,6 +116,11 @@ public class ServiceDataSeeder implements CommandLineRunner {
                 u.setCountryCode(AuthController.resolveCountryCode(null, u.getCountry()));
                 dirty = true;
             }
+            if (u.getEmailVerifiedRaw() == null) {
+                u.setEmailVerified(true);
+                u.setEmailVerifiedAt(Instant.now());
+                dirty = true;
+            }
             if (dirty) {
                 userRepository.save(u);
             }
@@ -341,6 +346,8 @@ public class ServiceDataSeeder implements CommandLineRunner {
         );
         user.setCountry(country);
         user.setCountryCode(countryCode);
+        user.setEmailVerified(true);
+        user.setEmailVerifiedAt(Instant.now());
         return userRepository.save(user);
     }
 }
