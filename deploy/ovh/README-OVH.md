@@ -7,12 +7,12 @@ Ce dossier contient toute la configuration prête pour déployer **Services Hub*
 ## 1. Prérequis côté OVHcloud
 
 1. **Un VPS OVHcloud** (recommandé : **VPS Starter ou Value — 2 vCPU / 4 Go RAM minimum**, OS **Ubuntu 24.04 LTS** ou **Debian 12**).
-2. **Un nom de domaine** (ex. `votre-domaine.fr`) géré dans votre espace client OVH.
-3. **Zone DNS OVH** — Ajoutez 4 enregistrements **`A`** pointant vers l’adresse IPv4 publique de votre VPS :
-   - `@` (`votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
-   - `www` (`www.votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
-   - `grafana` (`grafana.votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
-   - `portainer` (`portainer.votre-domaine.fr`) → `<IP_DE_VOTRE_VPS_OVH>`
+2. **Nom de domaine** : `monservinghub.fr` géré dans votre espace client OVH.
+3. **Zone DNS OVH** — Ajoutez 4 enregistrements **`A`** pointant vers l’adresse IPv4 publique de votre serveur :
+   - `@` (`monservinghub.fr`) → `<IP_DE_VOTRE_SERVEUR>`
+   - `www` (`www.monservinghub.fr`) → `<IP_DE_VOTRE_SERVEUR>`
+   - `grafana` (`grafana.monservinghub.fr`) → `<IP_DE_VOTRE_SERVEUR>`
+   - `portainer` (`portainer.monservinghub.fr`) → `<IP_DE_VOTRE_SERVEUR>`
 
 ---
 
@@ -28,7 +28,7 @@ Lancez le script d’installation (installe Docker, UFW, Fail2ban, Swap 2 Go, cl
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bindjemeb/todo-spring-docker/feature/deploiement-ovh/deploy/ovh/setup-vps.sh \
-  | sudo bash -s -- votre-domaine.fr votre-email@exemple.fr main
+  | sudo bash -s -- monservinghub.fr bindjemeb@yahoo.fr main
 ```
 
 *(Notez bien les mots de passe Admin App et Grafana affichés à la fin du script, ou consultez `/opt/services-hub/.env.ovh`.)*
@@ -45,9 +45,9 @@ sudo nano /opt/services-hub/.env.ovh
 
 Renseignez :
 - **Stripe** : `STRIPE_SECRET_KEY=sk_live_...` et `STRIPE_WEBHOOK_SECRET=whsec_...`
-  - URL webhook à déclarer dans Stripe : `https://votre-domaine.fr/api/payments/webhook` *(événement `checkout.session.completed`)*
+  - URL webhook à déclarer dans Stripe : `https://monservinghub.fr/api/payments/webhook` *(événement `checkout.session.completed`)*
 - **Flutterwave** : `FLUTTERWAVE_SECRET_KEY=FLWSECK-...` et `FLUTTERWAVE_WEBHOOK_HASH=...`
-  - URL webhook à déclarer dans Flutterwave : `https://votre-domaine.fr/api/payments/webhook/flutterwave` *(événement `charge.completed`)*
+  - URL webhook à déclarer dans Flutterwave : `https://monservinghub.fr/api/payments/webhook/flutterwave` *(événement `charge.completed`)*
 
 Puis lancez le déploiement :
 
@@ -64,10 +64,10 @@ Caddy génère automatiquement les certificats SSL/TLS **Let's Encrypt** en quel
 
 | Service | URL | Sécurité |
 | :--- | :--- | :--- |
-| **Site & Catalogue** | `https://votre-domaine.fr` | HTTPS automatique (Caddy) |
-| **Swagger API** | `https://votre-domaine.fr/swagger-ui.html` | Réservé au rôle `ADMIN` |
-| **Grafana (Logs + Métriques)** | `https://grafana.votre-domaine.fr` | Identifiants `.env.ovh` |
-| **Portainer (Gestion visuelle Docker)** | `https://portainer.votre-domaine.fr` | Mot de passe admin à créer à la 1re ouverture *(sous 5 min après démarrage)* |
+| **Site & Catalogue** | `https://monservinghub.fr` | HTTPS automatique (Caddy) |
+| **Swagger API** | `https://monservinghub.fr/swagger-ui.html` | Réservé au rôle `ADMIN` |
+| **Grafana (Logs + Métriques)** | `https://grafana.monservinghub.fr` | Identifiants `.env.ovh` |
+| **Portainer (Gestion visuelle Docker)** | `https://portainer.monservinghub.fr` | Mot de passe admin à créer à la 1re ouverture *(sous 5 min après démarrage)* |
 | **PostgreSQL / Spring Boot / Loki / Prometheus** | *Non exposés sur Internet* | Réseau Docker interne uniquement |
 
 ---

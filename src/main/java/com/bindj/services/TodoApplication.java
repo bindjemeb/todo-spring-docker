@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 @OpenAPIDefinition(
         info = @Info(
-                title = "Services Hub API",
+                title = "MonServingHub API",
                 version = "3.0",
                 description = "API REST de mise en relation de services entre déposeurs d'annonces et clients (Spring Boot + PostgreSQL + JWT)"
         )

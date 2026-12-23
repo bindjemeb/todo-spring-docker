@@ -1341,8 +1341,8 @@ export default function App() {
     }
     document.title =
       unreadCount > 0
-        ? `(${unreadCount}) Services Hub — Annonces & Réservations`
-        : 'Services Hub — Annonces & Réservations';
+        ? `(${unreadCount}) MonServingHub — Annonces & Réservations`
+        : 'MonServingHub — Annonces & Réservations';
   }, [unreadCount, dismissedUnreadCount]);
 
   function openInbox() {
@@ -2208,7 +2208,7 @@ export default function App() {
         <nav className="navbar">
           <a href="/" className="brand" onClick={(e) => handleNavClick(e, 'home')}>
             <span className="brand-dot" />
-            Services Hub
+            MonServingHub
           </a>
           <div className="nav-links">
             {isAdmin && (
@@ -2552,7 +2552,7 @@ export default function App() {
         </section>
 
         <footer className="footer">
-          <span>Services Hub — Spring Boot + React + PostgreSQL + RBAC JWT</span>
+          <span>MonServingHub — Plateforme de services &amp; réservations</span>
           <div className="footer-links">
             {!session?.token && (
               <a href="/connexion" onClick={(e) => handleNavClick(e, 'login')}>
@@ -4547,7 +4547,7 @@ export default function App() {
                                   <td>
                                     {isPlatformPayee ? (
                                       <span className="platform-payee-pill">
-                                        🏛️ {tx.payeeDisplayName || 'Services Hub (Plateforme)'}
+                                        🏛️ {tx.payeeDisplayName || 'MonServingHub (Plateforme)'}
                                       </span>
                                     ) : (
                                       <div className="party-cell">
