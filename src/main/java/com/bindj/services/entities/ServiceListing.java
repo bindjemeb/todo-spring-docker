@@ -1,5 +1,8 @@
 package com.bindj.services.entities;
 
+import com.bindj.services.enums.DeliveryMode;
+import com.bindj.services.enums.ItemCondition;
+import com.bindj.services.enums.ListingType;
 import com.bindj.services.enums.ModerationStatus;
 import com.bindj.services.enums.ServiceStatus;
 import jakarta.persistence.Column;
@@ -43,6 +46,21 @@ public class ServiceListing {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private ServiceStatus status = ServiceStatus.OPEN;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private ListingType listingType = ListingType.SERVICE;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private ItemCondition itemCondition;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private DeliveryMode deliveryMode;
+
+    @Column
+    private Integer stockQuantity;
 
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
@@ -196,5 +214,41 @@ public class ServiceListing {
 
     public void setModerationNote(String moderationNote) {
         this.moderationNote = moderationNote;
+    }
+
+    public ListingType getListingType() {
+        return listingType != null ? listingType : ListingType.SERVICE;
+    }
+
+    public void setListingType(ListingType listingType) {
+        this.listingType = listingType != null ? listingType : ListingType.SERVICE;
+    }
+
+    public boolean isArticle() {
+        return getListingType() == ListingType.ARTICLE;
+    }
+
+    public ItemCondition getItemCondition() {
+        return itemCondition;
+    }
+
+    public void setItemCondition(ItemCondition itemCondition) {
+        this.itemCondition = itemCondition;
+    }
+
+    public DeliveryMode getDeliveryMode() {
+        return deliveryMode;
+    }
+
+    public void setDeliveryMode(DeliveryMode deliveryMode) {
+        this.deliveryMode = deliveryMode;
+    }
+
+    public Integer getStockQuantity() {
+        return stockQuantity;
+    }
+
+    public void setStockQuantity(Integer stockQuantity) {
+        this.stockQuantity = stockQuantity;
     }
 }

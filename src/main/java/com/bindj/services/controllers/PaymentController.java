@@ -56,6 +56,7 @@ public class PaymentController {
             long amountCents,
             long platformFeeCents,
             long payeeAmountCents,
+            int quantity,
             String currency,
             String mode,
             String description,
@@ -65,14 +66,15 @@ public class PaymentController {
             String cancelReason
     ) {
         public static PaymentDto from(PaymentTransaction tx) {
-            boolean isBooking = tx.getType() == PaymentType.SERVICE_BOOKING
+            boolean isSellerPayment = (tx.getType() == PaymentType.SERVICE_BOOKING
+                    || tx.getType() == PaymentType.ARTICLE_PURCHASE)
                     && tx.getServiceListing() != null
                     && tx.getServiceListing().getPublisher() != null;
-            String payeeUser = isBooking ? tx.getServiceListing().getPublisher().getUsername() : "platform";
-            String payeeName = isBooking
+            String payeeUser = isSellerPayment ? tx.getServiceListing().getPublisher().getUsername() : "platform";
+            String payeeName = isSellerPayment
                     ? tx.getServiceListing().getPublisher().getDisplayName()
                     : "MonServingHub (Plateforme)";
-            long payeeCents = isBooking
+            long payeeCents = isSellerPayment
                     ? Math.max(0L, tx.getAmountCents() - tx.getPlatformFeeCents())
                     : tx.getPlatformFeeCents();
 
@@ -90,6 +92,7 @@ public class PaymentController {
                     tx.getAmountCents(),
                     tx.getPlatformFeeCents(),
                     payeeCents,
+                    tx.getQuantity(),
                     tx.getCurrency(),
                     tx.getMode(),
                     tx.getDescription(),
@@ -160,16 +163,17 @@ public class PaymentController {
         return paymentService.createBoostCheckout(user, serviceId, provider);
     }
 
-    @PostMapping("/checkout/booking/{serviceId}")
+    @PostMapping({"/checkout/booking/{serviceId}", "/checkout/purchase/{serviceId}"})
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Payer et réserver un service via Stripe ou Flutterwave (10 % de commission plateforme)")
+    @Operation(summary = "Payer une réservation de service ou l'achat d'un article (Stripe ou Flutterwave, 10 % commission)")
     public StripePaymentService.CheckoutResult checkoutBooking(
             @PathVariable Long serviceId,
             @RequestParam(value = "provider", defaultValue = "STRIPE") PaymentProvider provider,
+            @RequestParam(value = "quantity", defaultValue = "1") int quantity,
             Authentication authentication
     ) {
         AppUser user = (AppUser) authentication.getPrincipal();
-        return paymentService.createBookingCheckout(user, serviceId, provider);
+        return paymentService.createBookingCheckout(user, serviceId, provider, quantity);
     }
 
     @PostMapping("/demo-confirm/{transactionId}")
@@ -276,7 +280,7 @@ public class PaymentController {
             switch (tx.getType()) {
                 case PRO_SUBSCRIPTION -> proRev += tx.getPlatformFeeCents();
                 case BOOST_LISTING -> boostRev += tx.getPlatformFeeCents();
-                case SERVICE_BOOKING -> bookingComm += tx.getPlatformFeeCents();
+                case SERVICE_BOOKING, ARTICLE_PURCHASE -> bookingComm += tx.getPlatformFeeCents();
             }
         }
 

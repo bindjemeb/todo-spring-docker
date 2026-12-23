@@ -47,6 +47,9 @@ public class PaymentTransaction {
     @Column(nullable = false)
     private long platformFeeCents;
 
+    @Column
+    private Integer quantity = 1;
+
     @Column(nullable = false, length = 10)
     private String currency = "eur";
 
@@ -131,6 +134,14 @@ public class PaymentTransaction {
 
     public void setPlatformFeeCents(long platformFeeCents) {
         this.platformFeeCents = platformFeeCents;
+    }
+
+    public int getQuantity() {
+        return quantity != null && quantity > 0 ? quantity : 1;
+    }
+
+    public void setQuantity(Integer quantity) {
+        this.quantity = (quantity != null && quantity > 0) ? quantity : 1;
     }
 
     public String getCurrency() {

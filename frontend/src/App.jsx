@@ -25,6 +25,36 @@ const STATUS_LABELS = {
   COMPLETED: 'Terminé',
 };
 
+const ARTICLE_STATUS_LABELS = {
+  OPEN: 'En stock',
+  RESERVED: 'Réservé',
+  COMPLETED: 'Vendu / Épuisé',
+};
+
+const ITEM_CONDITION_LABELS = {
+  NEW: 'Neuf',
+  LIKE_NEW: 'Comme neuf',
+  GOOD: 'Bon état',
+  USED: 'Occasion',
+};
+
+const DELIVERY_MODE_LABELS = {
+  PICKUP: '🤝 Main propre',
+  DELIVERY: '🚚 Livraison',
+  BOTH: '🤝 Main propre & 🚚 Livraison',
+};
+
+function isArticleListing(service) {
+  return service?.listingType === 'ARTICLE';
+}
+
+function getListingStatusLabel(service) {
+  if (isArticleListing(service)) {
+    return ARTICLE_STATUS_LABELS[service.status] || service.status;
+  }
+  return STATUS_LABELS[service.status] || service.status;
+}
+
 const MODERATION_LABELS = {
   PENDING_APPROVAL: '⏳ En attente de validation (24 h)',
   APPROVED: 'Validée',
@@ -60,6 +90,7 @@ const PAYMENT_TYPE_LABELS = {
   PRO_SUBSCRIPTION: 'Compte Pro (30j)',
   BOOST_LISTING: 'Boost À la une (7j)',
   SERVICE_BOOKING: 'Réservation service',
+  ARTICLE_PURCHASE: 'Achat article',
 };
 
 const PAYMENT_STATUS_LABELS = {
@@ -209,6 +240,7 @@ export default function App() {
   const [services, setServices] = useState([]);
   const [activeTab, setActiveTab] = useState('announcements'); // 'announcements' | 'bookings' | 'messages' | 'admin'
   const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'SERVICE' | 'ARTICLE'
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
@@ -229,6 +261,10 @@ export default function App() {
 
   // Publish form state
   const [showForm, setShowForm] = useState(false);
+  const [listingType, setListingType] = useState('SERVICE'); // 'SERVICE' | 'ARTICLE'
+  const [itemCondition, setItemCondition] = useState('NEW');
+  const [deliveryMode, setDeliveryMode] = useState('BOTH');
+  const [stockQuantity, setStockQuantity] = useState('1');
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('');
   const [price, setPrice] = useState('');
@@ -278,6 +314,7 @@ export default function App() {
   });
   const [paymentBanner, setPaymentBanner] = useState('');
   const [pendingCheckout, setPendingCheckout] = useState(null);
+  const [checkoutQuantity, setCheckoutQuantity] = useState(1);
   const [selectedProvider, setSelectedProvider] = useState('STRIPE');
   const [demoFlwMethod, setDemoFlwMethod] = useState('Orange Money');
   const [demoCheckout, setDemoCheckout] = useState(null);
@@ -721,7 +758,14 @@ export default function App() {
     }
   }
 
-  function openPaymentPicker(endpoint, title, amountCents, isBooking = false) {
+  function openPaymentPicker(
+    endpoint,
+    title,
+    amountCents,
+    isBooking = false,
+    maxQuantity = 1,
+    isArticle = false
+  ) {
     if (!session?.token) {
       navigate('login');
       return;
@@ -729,11 +773,19 @@ export default function App() {
     setSelectedProvider(
       isAfricanCountry(session?.country, session?.countryCode) ? 'FLUTTERWAVE' : 'STRIPE'
     );
+    setCheckoutQuantity(1);
     setDemoCheckout(null);
-    setPendingCheckout({ endpoint, title, amountCents, isBooking });
+    setPendingCheckout({
+      endpoint,
+      title,
+      amountCents,
+      isBooking,
+      maxQuantity: Math.max(1, Number(maxQuantity) || 1),
+      isArticle,
+    });
   }
 
-  async function startCheckout(endpoint, provider = 'STRIPE') {
+  async function startCheckout(endpoint, provider = 'STRIPE', quantity = 1) {
     if (!session?.token) {
       navigate('login');
       return;
@@ -742,8 +794,9 @@ export default function App() {
       setPaymentBusy(true);
       setError('');
       const sep = endpoint.includes('?') ? '&' : '?';
+      const qtyParam = quantity > 1 ? `&quantity=${encodeURIComponent(quantity)}` : '';
       const res = await fetch(
-        `${PAYMENTS_API}/${endpoint}${sep}provider=${encodeURIComponent(provider)}`,
+        `${PAYMENTS_API}/${endpoint}${sep}provider=${encodeURIComponent(provider)}${qtyParam}`,
         {
           method: 'POST',
           headers: authHeaders(),
@@ -861,6 +914,8 @@ export default function App() {
     const effectText =
       tx.type === 'SERVICE_BOOKING'
         ? "la réservation sera libérée si le service n'est pas encore terminé"
+        : tx.type === 'ARTICLE_PURCHASE'
+        ? `le stock de l'article sera restauré (+${tx.quantity || 1})`
         : tx.type === 'BOOST_LISTING'
         ? 'le boost « À la une » sera retiré de l’annonce'
         : 'le statut Compte Pro sera révoqué pour cet utilisateur';
@@ -904,8 +959,12 @@ export default function App() {
     if (pendingCheckout && !demoCheckout) {
       const africaUser = isAfricanCountry(session?.country, session?.countryCode);
       const showFcfa = africaUser || selectedProvider === 'FLUTTERWAVE';
+      const activeQty = pendingCheckout.isArticle
+        ? Math.max(1, Math.min(checkoutQuantity, pendingCheckout.maxQuantity || 1))
+        : 1;
+      const totalCents = pendingCheckout.amountCents * activeQty;
       const estimatedFeeCents = pendingCheckout.isBooking
-        ? Math.max(50, Math.round(pendingCheckout.amountCents * ((paymentConfig.commissionPercent || 10) / 100)))
+        ? Math.max(50, Math.round(totalCents * ((paymentConfig.commissionPercent || 10) / 100)))
         : null;
 
       return (
@@ -919,7 +978,11 @@ export default function App() {
             <div className="stripe-modal-head">
               <div>
                 <span className="stripe-pill">Paiement sécurisé</span>
-                <h3>Choisir votre moyen de paiement</h3>
+                <h3>
+                  {pendingCheckout.isArticle
+                    ? 'Finaliser votre achat'
+                    : 'Choisir votre moyen de paiement'}
+                </h3>
               </div>
               <button
                 type="button"
@@ -934,21 +997,46 @@ export default function App() {
 
             <div className="stripe-summary">
               <p className="stripe-desc">{pendingCheckout.title}</p>
+              {pendingCheckout.isArticle && pendingCheckout.maxQuantity > 1 && (
+                <div className="qty-picker-row">
+                  <span>Quantité (stock : {pendingCheckout.maxQuantity})</span>
+                  <div className="qty-controls">
+                    <button
+                      type="button"
+                      disabled={paymentBusy || activeQty <= 1}
+                      onClick={() => setCheckoutQuantity((q) => Math.max(1, q - 1))}
+                    >
+                      −
+                    </button>
+                    <strong>{activeQty}</strong>
+                    <button
+                      type="button"
+                      disabled={paymentBusy || activeQty >= pendingCheckout.maxQuantity}
+                      onClick={() =>
+                        setCheckoutQuantity((q) => Math.min(pendingCheckout.maxQuantity, q + 1))
+                      }
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="stripe-amount-row">
-                <span>Montant à régler</span>
+                <span>
+                  Montant à régler
+                  {activeQty > 1 ? ` (${activeQty} × ${formatCents(pendingCheckout.amountCents)})` : ''}
+                </span>
                 <div className="amount-stack">
-                  <strong>{formatCents(pendingCheckout.amountCents)}</strong>
+                  <strong>{formatCents(totalCents)}</strong>
                   {showFcfa && (
-                    <small className="fcfa-hint">
-                      ≈ {formatFcfaFromCents(pendingCheckout.amountCents)}
-                    </small>
+                    <small className="fcfa-hint">≈ {formatFcfaFromCents(totalCents)}</small>
                   )}
                 </div>
               </div>
               {pendingCheckout.isBooking && (
                 <div className="stripe-fee-note">
                   Inclut {paymentConfig.commissionPercent}% de frais de plateforme (
-                  {formatCents(estimatedFeeCents)}) — protection de la réservation incluse.
+                  {formatCents(estimatedFeeCents)}) — protection de la commande incluse.
                 </div>
               )}
             </div>
@@ -1012,7 +1100,13 @@ export default function App() {
                 type="button"
                 className={selectedProvider === 'FLUTTERWAVE' ? 'flw-pay-btn' : 'stripe-pay-btn'}
                 disabled={paymentBusy}
-                onClick={() => startCheckout(pendingCheckout.endpoint, selectedProvider)}
+                onClick={() =>
+                  startCheckout(
+                    pendingCheckout.endpoint,
+                    selectedProvider,
+                    pendingCheckout.isArticle ? activeQty : 1
+                  )
+                }
               >
                 {paymentBusy
                   ? 'Préparation...'
@@ -1028,7 +1122,8 @@ export default function App() {
 
     // Étape 2 : Confirmation en mode Démo local (Stripe ou Flutterwave)
     if (!demoCheckout) return null;
-    const isBooking = demoCheckout.type === 'SERVICE_BOOKING';
+    const isBooking =
+      demoCheckout.type === 'SERVICE_BOOKING' || demoCheckout.type === 'ARTICLE_PURCHASE';
     const isFlw = demoCheckout.provider === 'FLUTTERWAVE';
 
     return (
@@ -1611,6 +1706,10 @@ export default function App() {
         price: price === '' ? null : Number(price),
         location: location.trim(),
         description: description.trim(),
+        listingType,
+        itemCondition: listingType === 'ARTICLE' ? itemCondition : null,
+        deliveryMode: listingType === 'ARTICLE' ? deliveryMode : null,
+        stockQuantity: listingType === 'ARTICLE' ? Math.max(1, Number(stockQuantity) || 1) : null,
       };
       const res = await fetch(SERVICES_API, {
         method: 'POST',
@@ -1659,6 +1758,10 @@ export default function App() {
       setPrice('');
       setLocation('');
       setDescription('');
+      setListingType('SERVICE');
+      setItemCondition('NEW');
+      setDeliveryMode('BOTH');
+      setStockQuantity('1');
       clearSelectedPhotos();
       setShowForm(false);
     } catch {
@@ -2126,7 +2229,7 @@ export default function App() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, categoryFilter, statusFilter, activeTab, route]);
+  }, [search, typeFilter, categoryFilter, statusFilter, activeTab, route]);
 
   function goToPage(page) {
     setCurrentPage(page);
@@ -2185,7 +2288,11 @@ export default function App() {
   if (route === 'home') {
     const homeQuery = search.trim().toLowerCase();
     const approvedHomeServices = services.filter((s) => isApprovedListing(s));
+    const homeServicesCount = approvedHomeServices.filter((s) => !isArticleListing(s)).length;
+    const homeArticlesCount = approvedHomeServices.filter((s) => isArticleListing(s)).length;
     const filteredHomeServices = approvedHomeServices.filter((s) => {
+      if (typeFilter === 'SERVICE' && isArticleListing(s)) return false;
+      if (typeFilter === 'ARTICLE' && !isArticleListing(s)) return false;
       if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
       if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
       if (homeQuery) {
@@ -2294,11 +2401,11 @@ export default function App() {
         </nav>
 
         <section className="hero">
-          <h1>Proposez vos services ou réservez ceux dont vous avez besoin.</h1>
+          <h1>Proposez vos services, vendez vos articles ou trouvez ce dont vous avez besoin.</h1>
           <p className="hero-text">
             Inscrivez-vous en tant que <strong>Déposeur d&apos;annonce</strong> pour publier vos
-            prestations, en tant que <strong>Client</strong> pour réserver des services, ou
-            connectez-vous en <strong>Administrateur</strong> pour superviser la plateforme.
+            services et articles à vendre, en tant que <strong>Client</strong> pour réserver ou
+            acheter en ligne, ou en <strong>Administrateur</strong> pour superviser la plateforme.
           </p>
         </section>
 
@@ -2340,13 +2447,37 @@ export default function App() {
             )}
           </div>
 
+          <div className="type-filter-pills" role="group" aria-label="Filtrer par type d'annonce">
+            <button
+              type="button"
+              className={`type-pill ${typeFilter === 'ALL' ? 'active' : ''}`}
+              onClick={() => setTypeFilter('ALL')}
+            >
+              Tout ({approvedHomeServices.length})
+            </button>
+            <button
+              type="button"
+              className={`type-pill ${typeFilter === 'SERVICE' ? 'active' : ''}`}
+              onClick={() => setTypeFilter('SERVICE')}
+            >
+              🛠️ Services ({homeServicesCount})
+            </button>
+            <button
+              type="button"
+              className={`type-pill article ${typeFilter === 'ARTICLE' ? 'active' : ''}`}
+              onClick={() => setTypeFilter('ARTICLE')}
+            >
+              🛍️ Articles à vendre ({homeArticlesCount})
+            </button>
+          </div>
+
           <div className="filter-bar home-filter-bar">
             <input
               type="text"
               className="search-input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher un service, une ville, un déposeur..."
+              placeholder="Rechercher un service, un article, une ville, un vendeur..."
             />
             <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
               <option value="ALL">Toutes catégories</option>
@@ -2425,23 +2556,16 @@ export default function App() {
                     <div className="home-listing-body">
                       <div className="home-listing-top">
                         <div className="badge-cluster">
+                          <span
+                            className={`listing-type-badge ${
+                              isArticleListing(service) ? 'article' : 'service'
+                            }`}
+                          >
+                            {isArticleListing(service) ? '🛍️ Article' : '🛠️ Service'}
+                          </span>
                           {service.featured && <span className="featured-badge">⭐ À la une</span>}
-                          {service.moderationStatus === 'PENDING_APPROVAL' && (
-                            <span className="mod-badge mod-pending">
-                              ⏳ Validation Admin (
-                              {getModerationCountdown(service.moderationDeadline).text})
-                            </span>
-                          )}
-                          {service.moderationStatus === 'REJECTED' && (
-                            <span
-                              className="mod-badge mod-rejected"
-                              title={service.moderationNote || ''}
-                            >
-                              ❌ Refusée
-                            </span>
-                          )}
                           <span className={`status-badge status-${service.status.toLowerCase()}`}>
-                            {STATUS_LABELS[service.status] || service.status}
+                            {getListingStatusLabel(service)}
                           </span>
                         </div>
                         <span className="home-listing-price">
@@ -2465,6 +2589,14 @@ export default function App() {
                       <div className="home-listing-meta">
                         <span>{service.category}</span>
                         {service.location && <span>• 📍 {service.location}</span>}
+                        {isArticleListing(service) && service.itemCondition && (
+                          <span>• {ITEM_CONDITION_LABELS[service.itemCondition] || service.itemCondition}</span>
+                        )}
+                        {isArticleListing(service) && service.stockQuantity != null && (
+                          <span>
+                            • 📦 {service.stockQuantity > 0 ? `${service.stockQuantity} en stock` : 'Épuisé'}
+                          </span>
+                        )}
                       </div>
                       {service.description && (
                         <p className="home-listing-desc">{service.description}</p>
@@ -2509,14 +2641,22 @@ export default function App() {
                                 disabled={busy}
                                 onClick={() =>
                                   openPaymentPicker(
-                                    `checkout/booking/${service.id}`,
-                                    `Réservation service : ${service.title}`,
+                                    isArticleListing(service)
+                                      ? `checkout/purchase/${service.id}`
+                                      : `checkout/booking/${service.id}`,
+                                    `${isArticleListing(service) ? 'Achat article' : 'Réservation service'} : ${service.title}`,
                                     Math.round(Number(service.price) * 100),
-                                    true
+                                    true,
+                                    isArticleListing(service) ? service.stockQuantity || 1 : 1,
+                                    isArticleListing(service)
                                   )
                                 }
                               >
-                                {busy ? '...' : '💳 Payer & Réserver'}
+                                {busy
+                                  ? '...'
+                                  : isArticleListing(service)
+                                  ? '🛒 Acheter'
+                                  : '💳 Payer & Réserver'}
                               </button>
                             ) : (
                               <button
@@ -2525,7 +2665,11 @@ export default function App() {
                                 disabled={busy}
                                 onClick={() => handleServiceAction(service.id, 'book')}
                               >
-                                {busy ? '...' : 'Réserver'}
+                                {busy
+                                  ? '...'
+                                  : isArticleListing(service)
+                                  ? '🛒 Commander'
+                                  : 'Réserver'}
                               </button>
                             )
                           )}
@@ -2749,6 +2893,13 @@ export default function App() {
 
               <div className="detail-header-row">
                 <div className="service-meta">
+                  <span
+                    className={`listing-type-badge ${
+                      isArticleListing(detailService) ? 'article' : 'service'
+                    }`}
+                  >
+                    {isArticleListing(detailService) ? '🛍️ Article à vendre' : '🛠️ Service'}
+                  </span>
                   {detailService.featured && (
                     <span className="featured-badge">
                       ⭐ À la une
@@ -2758,7 +2909,7 @@ export default function App() {
                     </span>
                   )}
                   <span className={`status-badge status-${detailService.status.toLowerCase()}`}>
-                    {STATUS_LABELS[detailService.status] || detailService.status}
+                    {getListingStatusLabel(detailService)}
                   </span>
                   <span className="category-badge">{detailService.category}</span>
                   {detailService.location && (
@@ -2873,9 +3024,35 @@ export default function App() {
                       : '—'}
                   </strong>
                 </div>
+                {isArticleListing(detailService) && (
+                  <>
+                    <div>
+                      <span>État de l&apos;article</span>
+                      <strong>
+                        {ITEM_CONDITION_LABELS[detailService.itemCondition] || 'Neuf'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Stock disponible</span>
+                      <strong>
+                        📦{' '}
+                        {(detailService.stockQuantity ?? 0) > 0
+                          ? `${detailService.stockQuantity} unité(s)`
+                          : 'Épuisé / Vendu'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Remise / Livraison</span>
+                      <strong>
+                        {DELIVERY_MODE_LABELS[detailService.deliveryMode] ||
+                          '🤝 Main propre & 🚚 Livraison'}
+                      </strong>
+                    </div>
+                  </>
+                )}
                 {detailService.clientUsername && (
                   <div>
-                    <span>Réservée par</span>
+                    <span>{isArticleListing(detailService) ? 'Dernier acheteur' : 'Réservée par'}</span>
                     <strong>
                       {detailService.clientDisplayName} (@{detailService.clientUsername})
                       {isCli && <span className="me-pill client-pill">Vous</span>}
@@ -2893,7 +3070,9 @@ export default function App() {
                       disabled={busy || paymentBusy}
                       onClick={() => openMessagingForService(detailService)}
                     >
-                      💬 Contacter le producteur
+                      {isArticleListing(detailService)
+                        ? '💬 Contacter le vendeur'
+                        : '💬 Contacter le producteur'}
                     </button>
                   )}
                   {isApprovedListing(detailService) && detailService.status === 'OPEN' && !isPub && canBook && (
@@ -2907,15 +3086,23 @@ export default function App() {
                             disabled={busy || paymentBusy}
                             onClick={() =>
                               openPaymentPicker(
-                                `checkout/booking/${detailService.id}`,
-                                `Réservation service : ${detailService.title}`,
+                                isArticleListing(detailService)
+                                  ? `checkout/purchase/${detailService.id}`
+                                  : `checkout/booking/${detailService.id}`,
+                                `${isArticleListing(detailService) ? 'Achat article' : 'Réservation service'} : ${detailService.title}`,
                                 Math.round(Number(detailService.price) * 100),
-                                true
+                                true,
+                                isArticleListing(detailService) ? detailService.stockQuantity || 1 : 1,
+                                isArticleListing(detailService)
                               )
                             }
                           >
                             {paymentBusy
                               ? 'Préparation...'
+                              : isArticleListing(detailService)
+                              ? `🛒 Acheter en ligne (${Number(detailService.price)
+                                  .toFixed(2)
+                                  .replace(/\.00$/, '')} €)`
                               : `💳 Payer & Réserver (${Number(detailService.price)
                                   .toFixed(2)
                                   .replace(/\.00$/, '')} €)`}
@@ -2928,7 +3115,9 @@ export default function App() {
                         onClick={() => handleServiceAction(detailService.id, 'book')}
                       >
                         {busy
-                          ? 'Réservation...'
+                          ? 'Validation...'
+                          : isArticleListing(detailService)
+                          ? 'Commander (paiement à la remise)'
                           : detailService.price > 0
                           ? 'Réserver (paiement sur place)'
                           : 'Réserver ce service'}
@@ -3517,6 +3706,8 @@ export default function App() {
 
   const query = search.trim().toLowerCase();
   const visibleServices = tabBaseList.filter((s) => {
+    if (typeFilter === 'SERVICE' && isArticleListing(s)) return false;
+    if (typeFilter === 'ARTICLE' && !isArticleListing(s)) return false;
     if (categoryFilter !== 'ALL' && s.category !== categoryFilter) return false;
     if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
     if (query) {
@@ -3731,7 +3922,31 @@ export default function App() {
 
         {showForm && canPublish && (
           <form className="publish-form" onSubmit={handlePublish}>
-            <h2>Déposer une nouvelle annonce de service</h2>
+            <h2>
+              {listingType === 'ARTICLE'
+                ? 'Vendre un nouvel article'
+                : 'Déposer une nouvelle annonce de service'}
+            </h2>
+            <div className="listing-type-picker" role="radiogroup" aria-label="Type d'annonce">
+              <button
+                type="button"
+                className={`listing-type-opt ${listingType === 'SERVICE' ? 'selected' : ''}`}
+                onClick={() => setListingType('SERVICE')}
+                disabled={submitting}
+              >
+                <strong>🛠️ Proposer un Service</strong>
+                <small>Prestation, dépannage, cours, transport...</small>
+              </button>
+              <button
+                type="button"
+                className={`listing-type-opt article ${listingType === 'ARTICLE' ? 'selected' : ''}`}
+                onClick={() => setListingType('ARTICLE')}
+                disabled={submitting}
+              >
+                <strong>🛍️ Vendre un Article</strong>
+                <small>Objet neuf ou occasion avec stock &amp; livraison</small>
+              </button>
+            </div>
             {!isAdmin && (
               <div className="moderation-info-note">
                 ℹ️ Toute nouvelle annonce est soumise à validation par un administrateur{' '}
@@ -3740,12 +3955,16 @@ export default function App() {
             )}
             <div className="publish-grid">
               <label className="field">
-                <span>Titre du service *</span>
+                <span>{listingType === 'ARTICLE' ? "Nom de l'article *" : 'Titre du service *'}</span>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="ex. Dépannage informatique à domicile"
+                  placeholder={
+                    listingType === 'ARTICLE'
+                      ? 'ex. Casque Bluetooth sans fil neuf'
+                      : 'ex. Dépannage informatique à domicile'
+                  }
                   required
                   minLength={3}
                   disabled={submitting}
@@ -3768,14 +3987,14 @@ export default function App() {
               </label>
 
               <label className="field">
-                <span>Tarif (€)</span>
+                <span>{listingType === 'ARTICLE' ? 'Prix unitaire (€)' : 'Tarif (€)'}</span>
                 <input
                   type="number"
                   min="0"
                   step="0.5"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
-                  placeholder="ex. 40 (optionnel)"
+                  placeholder={listingType === 'ARTICLE' ? 'ex. 45' : 'ex. 40 (optionnel)'}
                   disabled={submitting}
                 />
               </label>
@@ -3786,10 +4005,54 @@ export default function App() {
                   type="text"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  placeholder="ex. Paris / À distance"
+                  placeholder="ex. Paris / Douala / Livraison"
                   disabled={submitting}
                 />
               </label>
+
+              {listingType === 'ARTICLE' && (
+                <>
+                  <label className="field">
+                    <span>État de l&apos;article</span>
+                    <select
+                      value={itemCondition}
+                      onChange={(e) => setItemCondition(e.target.value)}
+                      disabled={submitting}
+                    >
+                      <option value="NEW">Neuf</option>
+                      <option value="LIKE_NEW">Comme neuf</option>
+                      <option value="GOOD">Bon état</option>
+                      <option value="USED">Occasion</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Quantité en stock *</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="999"
+                      value={stockQuantity}
+                      onChange={(e) => setStockQuantity(e.target.value)}
+                      required
+                      disabled={submitting}
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>Remise / Livraison</span>
+                    <select
+                      value={deliveryMode}
+                      onChange={(e) => setDeliveryMode(e.target.value)}
+                      disabled={submitting}
+                    >
+                      <option value="BOTH">Main propre &amp; Livraison</option>
+                      <option value="PICKUP">Remise en main propre uniquement</option>
+                      <option value="DELIVERY">Livraison uniquement</option>
+                    </select>
+                  </label>
+                </>
+              )}
             </div>
 
             <label className="field">
@@ -3798,7 +4061,11 @@ export default function App() {
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Décrivez votre prestation, vos disponibilités..."
+                placeholder={
+                  listingType === 'ARTICLE'
+                    ? "Décrivez l'article (dimensions, état, accessoires fournis, délai de livraison...)"
+                    : 'Décrivez votre prestation, vos disponibilités...'
+                }
                 disabled={submitting}
               />
             </label>
@@ -4818,8 +5085,13 @@ export default function App() {
                 className="search-input"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Rechercher un service, une ville, un déposeur..."
+                placeholder="Rechercher un service, un article, une ville..."
               />
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                <option value="ALL">Services &amp; Articles</option>
+                <option value="SERVICE">🛠️ Services</option>
+                <option value="ARTICLE">🛍️ Articles</option>
+              </select>
               <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
                 <option value="ALL">Toutes catégories</option>
                 {categories.map((c) => (
@@ -4863,6 +5135,13 @@ export default function App() {
                     >
                       <div className="service-top">
                         <div className="service-meta">
+                          <span
+                            className={`listing-type-badge ${
+                              isArticleListing(service) ? 'article' : 'service'
+                            }`}
+                          >
+                            {isArticleListing(service) ? '🛍️ Article' : '🛠️ Service'}
+                          </span>
                           {service.featured && (
                             <span className="featured-badge">
                               ⭐ À la une
@@ -4886,9 +5165,19 @@ export default function App() {
                             </span>
                           )}
                           <span className={`status-badge status-${service.status.toLowerCase()}`}>
-                            {STATUS_LABELS[service.status] || service.status}
+                            {getListingStatusLabel(service)}
                           </span>
                           <span className="category-badge">{service.category}</span>
+                          {isArticleListing(service) && service.itemCondition && (
+                            <span className="article-meta-badge">
+                              {ITEM_CONDITION_LABELS[service.itemCondition] || service.itemCondition}
+                            </span>
+                          )}
+                          {isArticleListing(service) && service.stockQuantity != null && (
+                            <span className="article-meta-badge">
+                              📦 {service.stockQuantity > 0 ? `${service.stockQuantity} en stock` : 'Épuisé'}
+                            </span>
+                          )}
                           {service.location && (
                             <span className="location-badge">📍 {service.location}</span>
                           )}
