@@ -76,7 +76,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/services", "/api/services/{id:\\d+}", "/api/services/photos/*", "/api/categories").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/reviews/**", "/api/payments/config").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/payments/webhook", "/api/payments/webhook/**").permitAll()
-                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/health").permitAll()
+                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/verify-email", "/api/health").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/prometheus").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/**", "/api/categories/**", "/api/payments/admin/**").hasRole("ADMIN")

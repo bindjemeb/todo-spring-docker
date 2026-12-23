@@ -110,10 +110,20 @@ public class StripePaymentService {
             String stripeSessionId
     ) {}
 
+    private void requireVerifiedEmail(AppUser user) {
+        if (!user.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Veuillez valider votre adresse email avant d'effectuer un paiement."
+            );
+        }
+    }
+
     @Transactional
     public CheckoutResult createProCheckout(AppUser user, PaymentProvider provider) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+        requireVerifiedEmail(managed);
 
         return createCheckout(
                 managed,
@@ -130,6 +140,7 @@ public class StripePaymentService {
     public CheckoutResult createBoostCheckout(AppUser user, Long serviceId, PaymentProvider provider) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+        requireVerifiedEmail(managed);
         ServiceListing listing = serviceRepository.findById(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
 
@@ -157,6 +168,7 @@ public class StripePaymentService {
     public CheckoutResult createBookingCheckout(AppUser user, Long serviceId, PaymentProvider provider, int quantity) {
         AppUser managed = userRepository.findById(user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Utilisateur introuvable."));
+        requireVerifiedEmail(managed);
         ServiceListing listing = serviceRepository.findById(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
 

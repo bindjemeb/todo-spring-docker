@@ -120,6 +120,12 @@ public class ReviewController {
             Authentication authentication
     ) {
         AppUser author = (AppUser) authentication.getPrincipal();
+        if (!author.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Veuillez valider votre adresse email avant de publier un avis."
+            );
+        }
         ServiceListing listing = serviceRepository.findById(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Annonce introuvable."));
 

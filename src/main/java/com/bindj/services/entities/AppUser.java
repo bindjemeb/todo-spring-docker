@@ -50,6 +50,20 @@ public class AppUser {
     @Column
     private Instant proUntil;
 
+    @Column
+    private Boolean emailVerified;
+
+    @JsonIgnore
+    @Column(length = 128)
+    private String emailVerificationToken;
+
+    @JsonIgnore
+    @Column
+    private Instant emailVerificationExpiresAt;
+
+    @Column
+    private Instant emailVerifiedAt;
+
     public AppUser() {
     }
 
@@ -147,5 +161,41 @@ public class AppUser {
 
     public boolean isPro() {
         return getRole() == Role.ADMIN || (proUntil != null && proUntil.isAfter(Instant.now()));
+    }
+
+    public boolean isEmailVerified() {
+        return getRole() == Role.ADMIN || Boolean.TRUE.equals(emailVerified);
+    }
+
+    public Boolean getEmailVerifiedRaw() {
+        return emailVerified;
+    }
+
+    public void setEmailVerified(Boolean emailVerified) {
+        this.emailVerified = emailVerified;
+    }
+
+    public String getEmailVerificationToken() {
+        return emailVerificationToken;
+    }
+
+    public void setEmailVerificationToken(String emailVerificationToken) {
+        this.emailVerificationToken = emailVerificationToken;
+    }
+
+    public Instant getEmailVerificationExpiresAt() {
+        return emailVerificationExpiresAt;
+    }
+
+    public void setEmailVerificationExpiresAt(Instant emailVerificationExpiresAt) {
+        this.emailVerificationExpiresAt = emailVerificationExpiresAt;
+    }
+
+    public Instant getEmailVerifiedAt() {
+        return emailVerifiedAt;
+    }
+
+    public void setEmailVerifiedAt(Instant emailVerifiedAt) {
+        this.emailVerifiedAt = emailVerifiedAt;
     }
 }

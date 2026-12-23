@@ -187,6 +187,12 @@ public class MessageController {
             Authentication authentication
     ) {
         AppUser sender = (AppUser) authentication.getPrincipal();
+        if (!sender.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Veuillez valider votre adresse email avant d'envoyer un message."
+            );
+        }
         String content = req.content() == null ? "" : req.content().trim();
         if (content.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le message ne peut pas être vide.");

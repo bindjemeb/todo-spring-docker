@@ -234,6 +234,13 @@ public class ServiceController {
     public ServiceDto create(@RequestBody CreateServiceRequest req, Authentication authentication) {
         AppUser publisher = (AppUser) authentication.getPrincipal();
 
+        if (!publisher.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Veuillez valider votre adresse email avant de publier une annonce."
+            );
+        }
+
         if (!publisher.isPro()) {
             long activeAds = repository.countByPublisherAndStatusIn(
                     publisher,
@@ -430,6 +437,12 @@ public class ServiceController {
     })
     public ServiceDto book(@PathVariable Long id, Authentication authentication) {
         AppUser client = (AppUser) authentication.getPrincipal();
+        if (!client.isEmailVerified()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Veuillez valider votre adresse email avant de réserver ou commander."
+            );
+        }
         ServiceListing listing = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Service introuvable."));
 
