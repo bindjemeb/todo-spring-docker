@@ -2601,30 +2601,6 @@ export default function App() {
           </p>
         </section>
 
-        <section className="features">
-          <article className="feature-card">
-            <div className="feature-icon">📢</div>
-            <h3>Déposeur d&apos;annonce</h3>
-            <p>
-              Publiez vos services avec tarif, photos et ville, et suivez vos réservations.
-            </p>
-          </article>
-          <article className="feature-card">
-            <div className="feature-icon">🤝</div>
-            <h3>Client</h3>
-            <p>
-              Parcourez les annonces disponibles, réservez en un clic et suivez l&apos;avancement.
-            </p>
-          </article>
-          <article className="feature-card">
-            <div className="feature-icon">🛡️</div>
-            <h3>Administrateur</h3>
-            <p>
-              Gérez les comptes, rôles, catégories en base et modérez les annonces.
-            </p>
-          </article>
-        </section>
-
         <section className="home-listings">
           <div className="home-listings-head">
             <h2>Catalogue des annonces ({filteredHomeServices.length} / {approvedHomeServices.length})</h2>
